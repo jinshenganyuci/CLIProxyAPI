@@ -266,7 +266,7 @@ func (h *Host) closeHostHTTPCallbackInstance(pluginID string, instance *hostCall
 		return
 	}
 	if h.callbackContexts != nil {
-		h.callbackContexts.closePlugin(pluginID, instance, false)
+		h.callbackContexts.closeInstance(pluginID, instance)
 	}
 	if h.httpOperations != nil {
 		h.httpOperations.closeInstance(pluginID, instance)
@@ -285,7 +285,7 @@ func (h *Host) closeHostHTTPPluginResources(pluginID string, instance *hostCallb
 		return
 	}
 	if h.callbackContexts != nil {
-		h.callbackContexts.closePlugin(pluginID, nil, true)
+		h.callbackContexts.closePlugin(pluginID)
 	}
 	if h.httpOperations != nil {
 		h.httpOperations.cancelPlugin(pluginID)

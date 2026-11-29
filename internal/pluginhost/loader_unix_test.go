@@ -145,8 +145,14 @@ func TestUnixPluginReloadAfterShutdownUsesReplacedFile(t *testing.T) {
 	if !okThird {
 		t.Fatalf("Open() third client type = %T, want *dynamicLibraryClient", thirdClient)
 	}
+	if third.handle == nil {
+		t.Fatal("third client handle is nil")
+	}
 	if third.handle == second.handle || third.handle == firstHandle {
-		t.Fatalf("third handle = %v, want a fresh image distinct from %v and %v", third.handle, firstHandle, second.handle)
+		t.Fatalf("third handle = %v, must not reuse prior handles (first=%v, second=%v)", third.handle, firstHandle, second.handle)
+	}
+	if third.tempPath == second.tempPath {
+		t.Fatalf("third tempPath = %q, want distinct reload shadow copy", third.tempPath)
 	}
 	respThird, errCallThird := thirdClient.Call(context.Background(), "test.marker", nil)
 	if errCallThird != nil {
