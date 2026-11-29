@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -471,94 +472,124 @@ func (s *issue8523BlockingStore) Delete(context.Context, string) error { return 
 
 type issue8523FailingRefreshExecutor struct {
 	issue7756DummyExecutor
-	err error
+	started chan struct{}
+	err     error
 }
 
 func (e *issue8523FailingRefreshExecutor) Refresh(context.Context, *Auth) (*Auth, error) {
+	close(e.started)
 	return nil, e.err
 }
 
 func TestReenableNotOverwrittenByConcurrentDisabledRefreshFailureDuringPersist_Issue8523(t *testing.T) {
-	ctx := context.Background()
-	store := &issue8523BlockingStore{
-		saveStarted: make(chan struct{}),
-		releaseSave: make(chan struct{}),
-	}
-	manager := NewManager(store, &RoundRobinSelector{}, nil)
-	manager.RegisterExecutor(&issue8523FailingRefreshExecutor{
-		issue7756DummyExecutor: issue7756DummyExecutor{id: "codex"},
-		err:                    &Error{Code: "upstream_503", Message: "temporary refresh failure", HTTPStatus: http.StatusServiceUnavailable},
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		store := &issue8523BlockingStore{
+			saveStarted: make(chan struct{}),
+			releaseSave: make(chan struct{}),
+		}
+		releaseSave := sync.OnceFunc(func() { close(store.releaseSave) })
+		defer releaseSave()
+		manager := NewManager(store, &RoundRobinSelector{}, nil)
+		executor := &issue8523FailingRefreshExecutor{
+			issue7756DummyExecutor: issue7756DummyExecutor{id: "codex"},
+			started:                make(chan struct{}),
+			err:                    &Error{Code: "upstream_503", Message: "temporary refresh failure", HTTPStatus: http.StatusServiceUnavailable},
+		}
+		manager.RegisterExecutor(executor)
+
+		authID := "issue8523-persist-race.json"
+		validExp := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+		if _, errReg := manager.Register(ctx, &Auth{
+			ID:       authID,
+			Provider: "codex",
+			Disabled: true,
+			Status:   StatusDisabled,
+			Metadata: map[string]any{
+				"type":          "codex",
+				"access_token":  "valid-token",
+				"refresh_token": "refresh-tok",
+				"expired":       validExp,
+				"disabled":      true,
+			},
+		}); errReg != nil {
+			t.Fatalf("Register error = %v", errReg)
+		}
+
+		store.mu.Lock()
+		store.blockNext = true
+		store.mu.Unlock()
+
+		modifyDone := make(chan error, 1)
+		go func() {
+			_, _, errMod := manager.Modify(ctx, authID, 0, func(current *Auth) error {
+				current.Disabled = false
+				current.Status = StatusActive
+				current.StatusMessage = ""
+				current.Unavailable = false
+				current.LastError = nil
+				current.Metadata["disabled"] = false
+				return nil
+			})
+			modifyDone <- errMod
+		}()
+		synctest.Wait()
+		select {
+		case <-store.saveStarted:
+		default:
+			t.Fatal("Modify did not reach the blocked Store.Save")
+		}
+
+		// The refresh sees the disabled snapshot, then its failed publication
+		// waits for the per-credential mutation gate held by Modify.
+		refreshDone := make(chan error, 1)
+		go func() {
+			_, errRefresh := manager.refreshAuthForRequest(ctx, authID, "")
+			refreshDone <- errRefresh
+		}()
+		synctest.Wait()
+		select {
+		case <-executor.started:
+		default:
+			t.Fatal("refresh did not reach the executor while persistence was blocked")
+		}
+		select {
+		case err := <-refreshDone:
+			t.Fatalf("refresh failure bypassed the blocked credential mutation: %v", err)
+		default:
+		}
+		midSnap, _ := manager.GetByID(authID)
+		if midSnap == nil || !midSnap.Disabled || midSnap.Unavailable {
+			t.Fatalf("refresh changed disabled auth before the edit committed: %+v", midSnap)
+		}
+
+		releaseSave()
+		synctest.Wait()
+		select {
+		case errMod := <-modifyDone:
+			if errMod != nil {
+				t.Fatalf("Modify(re-enable) error = %v", errMod)
+			}
+		default:
+			t.Fatal("Modify did not complete after releasing Store.Save")
+		}
+		select {
+		case errRefresh := <-refreshDone:
+			if errRefresh != executor.err {
+				t.Fatalf("refresh error = %v, want %v", errRefresh, executor.err)
+			}
+		default:
+			t.Fatal("refresh did not complete after releasing Store.Save")
+		}
+
+		got, _ := manager.GetByID(authID)
+		if got == nil || got.Disabled || got.Status != StatusActive || got.Unavailable {
+			t.Fatalf("re-enabled auth must stay active after the transient refresh failure: %+v", got)
+		}
+		if !IsAuthAvailableForModel(got, "gpt-6-luna", time.Now()) {
+			t.Fatal("IsAuthAvailableForModel = false after re-enable race, want true")
+		}
 	})
-
-	authID := "issue8523-persist-race.json"
-	validExp := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
-
-	// Start with disabled=true, unavailable=false so a concurrent refresh failure
-	// during persistLocked flips existing.Unavailable false->true while existing.Status stays disabled.
-	if _, errReg := manager.Register(ctx, &Auth{
-		ID:          authID,
-		Provider:    "codex",
-		Disabled:    true,
-		Status:      StatusDisabled,
-		Unavailable: false,
-		Metadata: map[string]any{
-			"type":          "codex",
-			"access_token":  "valid-token",
-			"refresh_token": "refresh-tok",
-			"expired":       validExp,
-			"disabled":      true,
-		},
-	}); errReg != nil {
-		t.Fatalf("Register error = %v", errReg)
-	}
-
-	store.mu.Lock()
-	store.blockNext = true
-	store.mu.Unlock()
-
-	modifyDone := make(chan error, 1)
-	go func() {
-		_, _, errMod := manager.Modify(ctx, authID, 0, func(current *Auth) error {
-			current.Disabled = false
-			current.Status = StatusActive
-			current.StatusMessage = ""
-			current.Unavailable = false
-			current.LastError = nil
-			current.Metadata["disabled"] = false
-			return nil
-		})
-		modifyDone <- errMod
-	}()
-
-	// Wait until Modify has entered persistLocked and released m.mu.
-	<-store.saveStarted
-
-	// Run a transient refresh failure while existing in m.auths is still disabled.
-	manager.refreshAuth(ctx, authID)
-
-	// Verify existing in m.auths was flipped to Unavailable=true while still disabled.
-	midSnap, _ := manager.GetByID(authID)
-	if !midSnap.Disabled || !midSnap.Unavailable {
-		t.Fatalf("expected concurrent refresh to mark still-disabled auth Unavailable=true, got disabled=%v unavailable=%v",
-			midSnap.Disabled, midSnap.Unavailable)
-	}
-
-	// Unblock Store.Save so Modify runs post-save mergeAuthSaveDelta and publishes.
-	close(store.releaseSave)
-	if errMod := <-modifyDone; errMod != nil {
-		t.Fatalf("Modify(re-enable) error = %v", errMod)
-	}
-
-	got, _ := manager.GetByID(authID)
-	if got.Disabled || got.Status != StatusActive {
-		t.Fatalf("final auth disabled=%v status=%q, want false / %q", got.Disabled, got.Status, StatusActive)
-	}
-	if got.Unavailable {
-		t.Fatalf("post-save delta merge re-introduced Unavailable=true on re-enabled active auth (lastErr=%+v)", got.LastError)
-	}
-	if !IsAuthAvailableForModel(got, "gpt-6-luna", time.Now()) {
-		t.Fatal("IsAuthAvailableForModel = false after re-enable race, want true")
-	}
 }
 
 func TestReenableDisabledSIWCUnknownDiagnostic401PreservesOuterRouting_Issue8523(t *testing.T) {
