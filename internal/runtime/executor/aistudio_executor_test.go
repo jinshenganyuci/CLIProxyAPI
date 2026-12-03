@@ -1010,7 +1010,7 @@ func runAIStudioRelayFailureUsageCase(t *testing.T, model, body, end string, sta
 		cancelWG.Wait()
 		t.Fatal("timed out waiting for relay client goroutine")
 	}
-	return errExecute, waitForAIStudioUsageRecord(t, plugin.records, model)
+	return errExecute, waitForAIStudioUsageRecord(t, plugin.records, model, authID)
 }
 
 func TestAIStudioExecutorExecuteKeepsReceivedUsageWhenRelayFails(t *testing.T) {
