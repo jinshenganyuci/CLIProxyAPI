@@ -462,6 +462,13 @@ func (s *Service) prepareCoreAuthForModelRegistration(ctx context.Context, auth 
 		current, ok := s.coreManager.GetByID(auth.ID)
 		if !ok || current.Disabled {
 			GlobalModelRegistry().UnregisterClient(auth.ID)
+			regEpoch := auth.RegistrationEpoch
+			if ok && current != nil {
+				regEpoch = current.RegistrationEpoch
+				s.clearAntigravityPublishedSnapshotForDisabledAuth(auth.ID, regEpoch, current.Generation)
+			} else {
+				s.clearAntigravityPublishedSnapshotForAuth(auth.ID, regEpoch, true)
+			}
 			return nil
 		}
 		auth = current
@@ -487,7 +494,7 @@ func (s *Service) updateCoreAuthForModelRegistration(ctx context.Context, existi
 		auth.Quota.ObservedAt = observation.ObservedAt
 		auth.Quota.Signals = observation.Signals
 	}
-	if existing.Metadata != nil {
+	if existing.Metadata != nil && coreauth.AntigravityAuthGrantFingerprint(existing) == coreauth.AntigravityAuthGrantFingerprint(auth) {
 		if persistedHints, hasHints := existing.Metadata[antigravityPersistedHintsMetaKey]; hasHints {
 			if auth.Metadata == nil {
 				auth.Metadata = make(map[string]any)
@@ -512,6 +519,16 @@ func (s *Service) updateCoreAuthForModelRegistration(ctx context.Context, existi
 		current, ok := s.coreManager.GetByID(auth.ID)
 		if !ok || current.Disabled {
 			GlobalModelRegistry().UnregisterClient(auth.ID)
+			regEpoch := auth.RegistrationEpoch
+			if regEpoch == 0 {
+				regEpoch = existing.RegistrationEpoch
+			}
+			if ok && current != nil {
+				regEpoch = current.RegistrationEpoch
+				s.clearAntigravityPublishedSnapshotForDisabledAuth(auth.ID, regEpoch, current.Generation)
+			} else {
+				s.clearAntigravityPublishedSnapshotForAuth(auth.ID, regEpoch, true)
+			}
 			return nil
 		}
 		s.cancelStaleAntigravityProbes(current.ID)
@@ -712,8 +729,10 @@ func (s *Service) applyCoreAuthRemoval(ctx context.Context, id string) {
 	}
 	id = strings.TrimSpace(id)
 	var provider string
+	var existingRegistration uint64
 	if existing, ok := s.coreManager.GetByID(id); ok && existing != nil {
 		provider = strings.TrimSpace(existing.Provider)
+		existingRegistration = existing.RegistrationEpoch
 	}
 	// Invalidate the auth before advancing the registry epoch. Otherwise a
 	// refresh can adopt the tombstone epoch while the auth still exists and
@@ -721,6 +740,7 @@ func (s *Service) applyCoreAuthRemoval(ctx context.Context, id string) {
 	s.coreManager.Remove(ctx, id)
 	GlobalModelRegistry().UnregisterClient(id)
 	s.cancelStaleAntigravityProbes(id)
+	s.clearAntigravityPublishedSnapshotForAuth(id, existingRegistration, true)
 	if strings.EqualFold(provider, "codex") {
 		executor.CloseCodexWebsocketSessionsForAuthID(id, "auth_removed")
 	}

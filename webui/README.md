@@ -3,18 +3,17 @@
 The image serves `static/management.html` at `/management.html`. It is built from:
 
 - repository: `router-for-me/Cli-Proxy-API-Management-Center`
-- tag: `v1.29.2`
-- commit: `3866a16878b04c19627ef0db06a33f5cd79878cf`
-- patch: `management-center-v1.29.2-credential-identity.patch`
+- tag: `v1.29.5`
+- commit: `d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d`
+- patch: `management-center-v1.29.5-credential-identity.patch`
 
-Management Center v1.29.2 adds GitHub Copilot device login and quota views, a
-redesigned provider workbench, and enhanced rule editors for model exclusions and
-OAuth error handling. The bundled patch retains server-persisted API Key notes,
-traffic totals and filters, credential identity, strict proxy controls,
-concurrency limits, and OAuth dialog guards. Native provider connection edits
-retain explicit per-credential limits and use conditional configuration writes.
-Configuration drafts track replacement rules and API Key notes independently,
-and login proxy settings stay locked during active attempts.
+Management Center v1.29.5 exposes model catalog sources, upstream TLS handshake
+timeouts, inbound body limits, first-content SSE heartbeats, and session-affinity
+rebind conditions. It includes the updated auth-file recovery, SIWC status and
+Codex quota credit controls. The bundled patch retains server-persisted API key
+notes, traffic totals and filters, credential identity, proxy choices, concurrency
+limits, and OAuth dialog guards. Provider edits preserve explicit per-credential
+limits and use conditional configuration writes.
 
 The v8.0.59.2 fork adds dashboard byte statistics through the authenticated v8
 `/observability/traffic` and `/observability/traffic/keys` endpoints. Container
@@ -132,8 +131,10 @@ ETag to their own save operation. Each successful visual mutation advances that
 operation to the returned ETag; a 412 response stops it without an automatic retry.
 Concurrent reads cannot replace another operation's ETag. A missing ETag after a
 conditional write blocks subsequent mutations instead of guessing a revision.
-Older v8 responses without ETags retain their existing behavior. Multiple mutations
-remain non-transactional, and writers outside the backend lock are not covered.
+Configuration-page saves require a strong ETag. Source YAML saves preserve the
+document encoding. Visual edits preserve the trailing documents in a YAML stream.
+Each visual operation applies its mutations sequentially, with separate server
+responses. Writers outside the backend lock are outside this revision check.
 
 Codex identity operations use `/credentials/codex-identity`, with initialization and rotation
 subpaths. Login proxy passwords remain in POST JSON bodies; only the provider name is a
@@ -206,12 +207,11 @@ from runtime metadata, then plugin metadata, then a uniquely matching store entr
 An unavailable plugin store does not block the installed-plugin list; store responses
 from previous management connections are ignored.
 
-The v8.0.15 backend accepts `models.catalog`, `models.codex-catalog`, and
-`models.devin-catalog` in the YAML source editor. They accept empty strings, absolute
-local paths, or HTTP(S) URLs. There are no dedicated visual controls for these sources.
-Unrelated visual and provider edits preserve configured values; explicit empty strings
-clear them through source editing. Catalog fetching and refresh policy belong to the
-backend and are not implied by successful UI serialization.
+The v1.29.5 visual editor exposes `models.catalog`, `models.codex-catalog`, and
+`models.devin-catalog` under Advanced. They accept empty strings, absolute local
+paths, or HTTP(S) URLs. Clearing a field resets that source to its backend default.
+The same values remain editable in source YAML. The backend manages catalog
+fetching and refreshes.
 
 The retained v1.25.4 native update adds Vietnamese, keeps Claude/Antigravity subscription
 plan names untranslated in Chinese, and aligns shared-provider and Codex client
@@ -385,9 +385,9 @@ Rebuild the asset from a clean checkout:
 
 ```sh
 git clone https://github.com/router-for-me/Cli-Proxy-API-Management-Center.git management-center
-git -C management-center checkout --detach 3866a16878b04c19627ef0db06a33f5cd79878cf
-git -C management-center apply ../webui/management-center-v1.29.2-credential-identity.patch
-docker run --rm -e VERSION=v1.29.2 \
+git -C management-center checkout --detach d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d
+git -C management-center apply ../webui/management-center-v1.29.5-credential-identity.patch
+docker run --rm -e VERSION=v1.29.5 \
   -v "$PWD/management-center:/app" -w /app oven/bun:1.4.3 \
   sh -c 'bun install --frozen-lockfile && bun run verify'
 install -m 0644 management-center/dist/index.html static/management.html
@@ -397,7 +397,7 @@ sha256sum static/management.html
 Expected SHA-256 for this source snapshot:
 
 ```text
-917e25ef850203b4e93785371b89910d8033d65993532ada9e5dc534fa57bf05
+5af5e572b1805a78193c3497d9641f34152523a7813d4db157a2e9ecae351d58
 ```
 
 The Docker image sets `MANAGEMENT_STATIC_IMMUTABLE=true` so the upstream panel

@@ -1,6 +1,7 @@
 package cliproxy
 
 import (
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/home"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
@@ -8,6 +9,7 @@ import (
 )
 
 func (s *Service) applyKVStoreConfig(cfg *config.Config) {
+	cache.SetThoughtSignatureTTL(cfg.EffectiveThoughtSignatureTTL())
 	if s == nil {
 		return
 	}

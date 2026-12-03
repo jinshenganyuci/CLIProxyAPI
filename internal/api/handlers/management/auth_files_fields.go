@@ -15,6 +15,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	claudeauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/credentialfile"
@@ -438,6 +439,24 @@ func applyAuthFileFieldsPatch(targetAuth *coreauth.Auth, req map[string]json.Raw
 				}
 			}
 		}
+		if rootAuthFileField(fieldPath) == "model_aliases" {
+			if fieldPath != "model_aliases" {
+				return &authFileFieldPatchError{message: "model_aliases does not support nested fields"}
+			}
+			if value != nil {
+				items, okItems := value.([]any)
+				validItems := okItems
+				for _, item := range items {
+					if _, okObject := item.(map[string]any); !okObject {
+						validItems = false
+						break
+					}
+				}
+				if !validItems {
+					return &authFileFieldPatchError{message: "model_aliases must be an object array or null"}
+				}
+			}
+		}
 		if targetAuth.Metadata == nil {
 			targetAuth.Metadata = make(map[string]any)
 		}
@@ -728,6 +747,22 @@ func syncAuthFileMetadataFields(auth *coreauth.Auth, touchedRoots map[string]str
 	} else if _, ok := touchedRoots["id_token"]; ok {
 		syncAuthFilePlanTypeAttribute(auth)
 	}
+	if _, ok := touchedRoots["model_aliases"]; ok {
+		syncAuthFileModelAliasesAttribute(auth)
+	} else if _, ok := touchedRoots["models"]; ok {
+		syncAuthFileModelAliasesAttribute(auth)
+	}
+}
+
+func syncAuthFileModelAliasesAttribute(auth *coreauth.Auth) {
+	if auth == nil {
+		return
+	}
+	aliases := synthesizer.ExtractOAuthModelAliasesFromMetadata(auth.Metadata)
+	if len(aliases) == 0 {
+		aliases = coreauth.PluginOAuthModelAliasesFromAttributes(auth.Attributes)
+	}
+	coreauth.SetOAuthModelAliasesAttribute(auth, aliases)
 }
 
 func syncAuthFilePlanTypeAttribute(auth *coreauth.Auth) {
@@ -1015,18 +1050,26 @@ func (h *Handler) mergeExistingAuthFileMetadata(record *coreauth.Auth) {
 			fullPath = strings.TrimSpace(record.Attributes[coreauth.AttributePath])
 		}
 		if fullPath == "" {
-			targetFile := record.FileName
+			targetFile := coreauth.EnsureAuthJSONFileName(strings.TrimSpace(record.FileName))
 			if targetFile == "" {
-				targetFile = record.ID
+				targetFile = coreauth.EnsureAuthJSONFileName(strings.TrimSpace(record.ID))
 			}
 			if targetFile != "" {
 				fullPath = filepath.Join(cfg.AuthDir, targetFile)
 			}
 		}
 		if fullPath != "" {
+			var canonicalMap map[string]any
 			if raw, errRead := os.ReadFile(fullPath); errRead == nil && len(raw) > 0 {
-				_ = json.Unmarshal(raw, &existingMap)
+				_ = json.Unmarshal(raw, &canonicalMap)
 			}
+			var legacyMap map[string]any
+			if legacyPath := coreauth.LegacyExtensionlessAuthPath(record, fullPath, cfg.AuthDir, ""); legacyPath != "" {
+				if legacyRaw, errLegacyRead := os.ReadFile(legacyPath); errLegacyRead == nil && len(legacyRaw) > 0 {
+					_ = json.Unmarshal(legacyRaw, &legacyMap)
+				}
+			}
+			existingMap = coreauth.OverlayAuthMetadataMaps(canonicalMap, legacyMap)
 		}
 	}
 
@@ -1068,6 +1111,25 @@ func isTargetedOAuthSave(ctx context.Context) bool {
 func (h *Handler) saveTokenRecord(ctx context.Context, record *coreauth.Auth) (string, error) {
 	if record == nil {
 		return "", fmt.Errorf("token record is nil")
+	}
+	if binding, _ := record.Metadata[antigravity.LoginAccountBindingKey].(string); binding != "" {
+		allowLegacy := isTargetedOAuthSave(ctx)
+		path := strings.TrimSpace(record.Attributes[coreauth.AttributePath])
+		if cfg := h.configSnapshot(); path == "" && cfg != nil && strings.TrimSpace(cfg.AuthDir) != "" {
+			path = filepath.Join(cfg.AuthDir, record.FileName)
+		}
+		if path != "" {
+			if errOwner := antigravity.CheckLoginCredentialFile(path, record.Metadata, allowLegacy); errOwner != nil {
+				return "", errOwner
+			}
+		}
+		if h.authManager != nil {
+			if existing, ok := h.authManager.GetByID(record.ID); ok && existing != nil {
+				if errOwner := antigravity.CheckLoginCredentialOwner(record.Metadata, existing.Metadata, allowLegacy); errOwner != nil {
+					return "", errOwner
+				}
+			}
+		}
 	}
 	h.mergeExistingAuthFileMetadata(record)
 	store := h.tokenStoreWithBaseDir()
