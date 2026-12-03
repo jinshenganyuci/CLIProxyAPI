@@ -71,7 +71,14 @@ func TestGeminiRefUpgrade7316HelperPreservesFalseNullAndLargeNumbers(t *testing.
 		for _, path := range []string{"response.result", "functionResponse.response.result", "functionResponse.response"} {
 			t.Run(path+"/"+raw, func(t *testing.T) {
 				out := common.SetGeminiFunctionResponseRaw([]byte(`{}`), path, raw)
-				if got := ojson.GetBytes(out, path).Raw; got != raw {
+				valuePath := path
+				if path == "functionResponse.response" {
+					if !ojson.GetBytes(out, path).IsObject() {
+						t.Fatalf("Gemini function response must be a JSON object: %s", out)
+					}
+					valuePath += ".result"
+				}
+				if got := ojson.GetBytes(out, valuePath).Raw; got != raw {
 					t.Fatalf("value changed: got %s, want %s", got, raw)
 				}
 			})

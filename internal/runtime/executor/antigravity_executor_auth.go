@@ -1193,7 +1193,10 @@ func antigravityRefreshSingleFlightKey(ctx context.Context, cfg *config.Config, 
 	if auth != nil && auth.RegistrationEpoch != 0 {
 		baseKey += fmt.Sprintf("|epoch:%d", auth.RegistrationEpoch)
 	}
-	proxyURL := strings.TrimSpace(antigravityProxyURL(ctx, cfg, auth))
+	proxyURL, errResolve := helps.ResolveExecutionProxy(ctx, cfg, auth)
+	if errResolve != nil {
+		return baseKey + "|proxy:rejected"
+	}
 	if proxyURL == "" {
 		return baseKey + "|proxy:direct"
 	}

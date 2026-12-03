@@ -27,6 +27,7 @@ import (
 	antigravityclaude "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/antigravity/claude"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/httptransport"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
@@ -524,7 +525,8 @@ func NewAntigravityProbeClient(ctx context.Context, cfg *config.Config, auth *cl
 	}
 	// Preserve the inference transport provider, but never an execution-scoped proxy override.
 	ctx = cliproxyexecutor.WithoutRequestProxyURL(ctx)
-	if proxyURL := antigravityProxyURL(ctx, cfg, auth); proxyURL != "" && antigravityProxiedHTTP11Transport(auth, proxyURL, cfg) == nil {
+	proxyURL, errResolve := helps.ResolveExecutionProxy(ctx, cfg, auth)
+	if errResolve != nil || (proxyURL != "" && antigravityProxiedHTTP11Transport(auth, proxyURL, cfg) == nil) {
 		return nil
 	}
 	return newAntigravityHTTPClient(httptransport.WithoutDecorator(ctx), cfg, auth, 0)
