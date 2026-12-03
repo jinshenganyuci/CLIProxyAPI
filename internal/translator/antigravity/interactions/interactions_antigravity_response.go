@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
-	antigravitygemini "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/antigravity/gemini"
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 )
@@ -813,7 +812,7 @@ func antigravityPartInlineDataContent(part ojson.Result) ([]byte, bool) {
 }
 
 func antigravityInlineDataToInteractionsContent(inline ojson.Result) []byte {
-	mimeType := antigravitygemini.AntigravityResponseMediaMIMEType(inline)
+	mimeType := translatorcommon.AntigravityResponseMediaMIMEType(inline)
 	data := inline.Get("data").String()
 	if mimeType == "" || data == "" {
 		return nil

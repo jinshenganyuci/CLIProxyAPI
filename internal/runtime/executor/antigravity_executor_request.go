@@ -23,6 +23,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	antigravitygemini "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/antigravity/gemini"
+	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -167,7 +168,7 @@ func (e *AntigravityExecutor) prepareAntigravityRequest(ctx context.Context, aut
 			if request := root.Get("request"); request.IsObject() {
 				root = request
 			}
-			if errMedia := antigravitygemini.ValidateAntigravityGeminiMedia(root); errMedia != nil {
+			if errMedia := translatorcommon.ValidateAntigravityGeminiMedia(root); errMedia != nil {
 				return errMedia
 			}
 		}

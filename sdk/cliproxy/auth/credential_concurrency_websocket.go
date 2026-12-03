@@ -27,7 +27,7 @@ func (m *Manager) withWebsocketResponseAdmission(ctx context.Context, auth *Auth
 			m.mu.RLock()
 			current := m.auths[auth.ID]
 			scheduler := m.pluginScheduler
-			if current == nil || !authSelectionEligibilityForRequest(ctx, opts).allows(current) || !m.authSupportsRouteModel(registry.GetGlobalRegistry(), current, model) {
+			if current == nil || !authSelectionEligibilityForRequest(ctx, opts).allows(current, model) || !m.authSupportsRouteModel(registry.GetGlobalRegistry(), current, model) {
 				m.mu.RUnlock()
 				return nil, &Error{Code: "auth_not_found", Message: "duplex credential is no longer eligible", HTTPStatus: http.StatusServiceUnavailable}
 			}
@@ -80,7 +80,7 @@ func (m *Manager) withWebsocketResponseAdmission(ctx context.Context, auth *Auth
 			// state after authorization without selecting or charging a second time.
 			m.mu.RLock()
 			latest := m.auths[auth.ID]
-			if m.HomeEnabled() || latest == nil || latest.RegistrationEpoch != auth.RegistrationEpoch || !authSelectionEligibilityForRequest(ctx, opts).allows(latest) || !m.authSupportsRouteModel(registry.GetGlobalRegistry(), latest, model) {
+			if m.HomeEnabled() || latest == nil || latest.RegistrationEpoch != auth.RegistrationEpoch || !authSelectionEligibilityForRequest(ctx, opts).allows(latest, model) || !m.authSupportsRouteModel(registry.GetGlobalRegistry(), latest, model) {
 				m.mu.RUnlock()
 				release()
 				return nil, &Error{Code: "auth_not_found", Message: "duplex credential changed during authorization", HTTPStatus: http.StatusServiceUnavailable}

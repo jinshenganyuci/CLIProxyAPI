@@ -1026,7 +1026,7 @@ func claudeBase64InlineData(source ojson.Result) []byte {
 	if source.Get("type").String() != "base64" {
 		return nil
 	}
-	return antigravitygemini.AntigravityInlineDataPart(source.Get("media_type").String(), source.Get("data").String())
+	return translatorcommon.AntigravityInlineDataPart(source.Get("media_type").String(), source.Get("data").String())
 }
 
 func validateClaudeAttachmentMIME(content ojson.Result) error {
@@ -1044,7 +1044,7 @@ func validateClaudeAttachmentMIME(content ojson.Result) error {
 		switch source.Get("type").String() {
 		case "base64":
 			if source.Get("data").String() != "" {
-				return antigravitygemini.ValidateAntigravityMediaMIMEType(source.Get("media_type").String())
+				return translatorcommon.ValidateAntigravityMediaMIMEType(source.Get("media_type").String())
 			}
 		case "content":
 			return validateClaudeAttachmentMIME(source.Get("content"))

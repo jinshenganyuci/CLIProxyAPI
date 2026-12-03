@@ -1082,7 +1082,7 @@ func (m *Manager) hasAlternativeHomeTargetForModel(ctx context.Context, model st
 	if errEnd := m.endHomeSelectionBeforeRedispatch(ctx, selection, "replay_target_probe"); errEnd != nil {
 		return false
 	}
-	if selectionAuth == nil || !authSelectionEligibilityForRequest(ctx, opts).allows(selectionAuth) {
+	if selectionAuth == nil || !authSelectionEligibilityForRequest(ctx, opts).allows(selectionAuth, model) {
 		return false
 	}
 	candidateID := strings.TrimSpace(selectionAuth.ID)

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
-	antigravitygemini "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/antigravity/gemini"
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 	. "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/gemini/openai/chat-completions"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -395,7 +394,7 @@ func ConvertAntigravityResponseToOpenAI(_ context.Context, _ string, originalReq
 					continue
 				}
 				data := inlineDataResult.Get("data").Str
-				mimeType := antigravitygemini.AntigravityResponseMediaMIMEType(inlineDataResult)
+				mimeType := translatorcommon.AntigravityResponseMediaMIMEType(inlineDataResult)
 				if data == "" || mimeType == "" {
 					unsupportedMedia = true
 					continue
@@ -713,7 +712,7 @@ func ConvertAntigravityResponseToOpenAINonStream(_ context.Context, _ string, or
 	if responseResult.Exists() {
 		responseJSON := restoreAntigravityOpenAIFunctionNames([]byte(responseResult.Raw), originalRequestRawJSON)
 		// Function names are already restored above; pass nil for originalRequestRawJSON to prevent double restoration.
-		return ConvertGeminiResponseToOpenAINonStreamWithMediaMIMEType(nil, requestRawJSON, responseJSON, antigravitygemini.AntigravityResponseMediaMIMEType)
+		return ConvertGeminiResponseToOpenAINonStreamWithMediaMIMEType(nil, requestRawJSON, responseJSON, translatorcommon.AntigravityResponseMediaMIMEType)
 	}
 	return []byte{}
 }

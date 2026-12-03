@@ -40,7 +40,7 @@ func ConvertGeminiRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 	}
 	functionNameMap := util.SanitizedFunctionNameMap(inputRawJSON)
 	reqDoc := ojson.NewDoc(inputRawJSON)
-	if errMedia := ValidateAntigravityGeminiMedia(reqDoc.Get("@this")); errMedia != nil {
+	if errMedia := translatorcommon.ValidateAntigravityGeminiMedia(reqDoc.Get("@this")); errMedia != nil {
 		return nil, errMedia
 	}
 	if reqDoc.Get("model").Exists() {
@@ -683,11 +683,11 @@ func normalizeAntigravityInlineDataPart(part ojson.Result) ([]byte, bool) {
 	if data == "" {
 		return nil, false
 	}
-	mimeType := antigravityMediaMIMEType(inline)
-	if ValidateAntigravityMediaMIMEType(mimeType) != nil {
+	mimeType := translatorcommon.AntigravityMediaMIMEType(inline)
+	if translatorcommon.ValidateAntigravityMediaMIMEType(mimeType) != nil {
 		return nil, false
 	}
-	return AntigravityInlineDataPart(mimeType, data), true
+	return translatorcommon.AntigravityInlineDataPart(mimeType, data), true
 }
 
 func functionResponseFieldKey(part ojson.Result) string {

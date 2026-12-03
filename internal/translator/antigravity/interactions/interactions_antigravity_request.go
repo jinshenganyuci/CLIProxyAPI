@@ -32,7 +32,7 @@ func convertInteractionsRequestToAntigravity(modelName string, inputRawJSON []by
 	errInput := appendInteractionsInputToAntigravity(&contentItems, root.Get("input"), isClaude)
 	contentItems = translatorcommon.MergeAdjacentGeminiUserContents(contentItems)
 	translatorcommon.SetRawArrayItemsDoc(outDoc, "request.contents", contentItems)
-	if errMedia := antigravitygemini.ValidateAntigravityGeminiMedia(outDoc.Get("request")); errMedia != nil {
+	if errMedia := translatorcommon.ValidateAntigravityGeminiMedia(outDoc.Get("request")); errMedia != nil {
 		return outDoc.Bytes(), errMedia
 	}
 	copyInteractionsToolsToAntigravityDoc(outDoc, root, functionNameMap)
@@ -945,7 +945,7 @@ func appendInteractionsContentToAntigravityPart(_ []byte, content ojson.Result, 
 	case "image", "audio", "video", "document":
 		mimeType := firstNonEmptyString(content.Get("mime_type").String(), content.Get("mimeType").String())
 		if data := content.Get("data").String(); data != "" {
-			return antigravitygemini.AntigravityInlineDataPart(mimeType, data)
+			return translatorcommon.AntigravityInlineDataPart(mimeType, data)
 		}
 		// uri is the Interactions spelling of file_uri.
 		if fileURI := firstNonEmptyString(content.Get("file_uri").String(), content.Get("fileUri").String(), content.Get("uri").String()); fileURI != "" {
@@ -956,12 +956,12 @@ func appendInteractionsContentToAntigravityPart(_ []byte, content ojson.Result, 
 		return antigravityInlineDataPartFromDataURL(content.Get("image_url.url").String())
 	case "input_audio":
 		mimeType := antigravityInputAudioMimeType(content.Get("input_audio.format").String())
-		return antigravitygemini.AntigravityInlineDataPart(mimeType, content.Get("input_audio.data").String())
+		return translatorcommon.AntigravityInlineDataPart(mimeType, content.Get("input_audio.data").String())
 	case "file":
 		filename := content.Get("file.filename").String()
 		fileData := content.Get("file.file_data").String()
-		if mimeType, data, ok := antigravitygemini.NormalizeAntigravityOpenAIFileData(filename, fileData); ok {
-			return antigravitygemini.AntigravityInlineDataPart(mimeType, data)
+		if mimeType, data, ok := translatorcommon.NormalizeAntigravityOpenAIFileData(filename, fileData); ok {
+			return translatorcommon.AntigravityInlineDataPart(mimeType, data)
 		}
 	}
 	return nil
@@ -1146,7 +1146,7 @@ func antigravityTextPartJSON(text string, thought bool) []byte {
 
 func antigravityInlineDataPartJSON(inline ojson.Result) []byte {
 	mimeType := firstNonEmptyString(inline.Get("mimeType").String(), inline.Get("mime_type").String())
-	return antigravitygemini.AntigravityInlineDataPart(mimeType, inline.Get("data").String())
+	return translatorcommon.AntigravityInlineDataPart(mimeType, inline.Get("data").String())
 }
 
 func antigravityFileDataPartJSON(fileData ojson.Result) []byte {
@@ -1166,8 +1166,8 @@ func antigravityFileDataPart(mimeType, fileURI string) []byte {
 }
 
 func antigravityInlineDataPartFromDataURL(dataURL string) []byte {
-	if mimeType, data, ok := antigravitygemini.NormalizeAntigravityOpenAIDataURL(dataURL); ok {
-		return antigravitygemini.AntigravityInlineDataPart(mimeType, data)
+	if mimeType, data, ok := translatorcommon.NormalizeAntigravityOpenAIDataURL(dataURL); ok {
+		return translatorcommon.AntigravityInlineDataPart(mimeType, data)
 	}
 	return nil
 }

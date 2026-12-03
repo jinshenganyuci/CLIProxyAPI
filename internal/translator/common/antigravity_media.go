@@ -1,4 +1,4 @@
-package gemini
+package common
 
 import (
 	"io"
@@ -8,7 +8,6 @@ import (
 
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/ojson"
-	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 )
 
 // ValidateAntigravityMediaMIMEType rejects absent, malformed or generic binary MIME types.
@@ -16,10 +15,10 @@ func ValidateAntigravityMediaMIMEType(value string) error {
 	mediaType, _, errParse := mime.ParseMediaType(value)
 	kind, subtype, ok := strings.Cut(mediaType, "/")
 	if errParse != nil || !ok || kind == "*" || subtype == "*" {
-		return &translatorcommon.UnsupportedPartError{Type: "attachment requires a valid MIME type"}
+		return &UnsupportedPartError{Type: "attachment requires a valid MIME type"}
 	}
 	if mediaType == "application/octet-stream" || mediaType == "binary/octet-stream" {
-		return &translatorcommon.UnsupportedPartError{Type: "attachment with an octet-stream MIME type"}
+		return &UnsupportedPartError{Type: "attachment with an octet-stream MIME type"}
 	}
 	return nil
 }
@@ -51,7 +50,7 @@ func validateAntigravityMediaParts(parts ojson.Result) error {
 				media = part.Get(fields[1])
 			}
 			if media.Exists() {
-				if errValidate := ValidateAntigravityMediaMIMEType(antigravityMediaMIMEType(media)); errValidate != nil {
+				if errValidate := ValidateAntigravityMediaMIMEType(AntigravityMediaMIMEType(media)); errValidate != nil {
 					errMedia = errValidate
 					return false
 				}
@@ -73,7 +72,8 @@ func validateAntigravityMediaParts(parts ojson.Result) error {
 	return errMedia
 }
 
-func antigravityMediaMIMEType(media ojson.Result) string {
+// AntigravityMediaMIMEType reads either spelling of an Antigravity media part MIME type.
+func AntigravityMediaMIMEType(media ojson.Result) string {
 	if mimeType := media.Get("mimeType").String(); mimeType != "" {
 		return mimeType
 	}
@@ -99,7 +99,7 @@ func NormalizeAntigravityOpenAIFileData(filename, fileData string) (mimeType, da
 	if hasDataURLPrefix(fileData) {
 		return NormalizeAntigravityOpenAIDataURL(fileData)
 	}
-	if mimeType, data, ok = translatorcommon.NormalizeOpenAIFileData(filename, "", fileData); ok {
+	if mimeType, data, ok = NormalizeOpenAIFileData(filename, "", fileData); ok {
 		return mimeType, data, true
 	}
 	return "", fileData, fileData != ""
@@ -115,7 +115,7 @@ func NormalizeAntigravityOpenAIDataURL(value string) (mimeType, data string, ok 
 	if !hasDataURLPrefix(value) {
 		return "", "", false
 	}
-	if mimeType, data, ok = translatorcommon.NormalizeOpenAIFileData("", "", value); ok {
+	if mimeType, data, ok = NormalizeOpenAIFileData("", "", value); ok {
 		return mimeType, data, true
 	}
 	metadata, payload, found := strings.Cut(value[5:], ",")
@@ -133,7 +133,7 @@ func NormalizeAntigravityOpenAIDataURL(value string) (mimeType, data string, ok 
 // AntigravityResponseMediaMIMEType returns the declared MIME type or sniffs a
 // missing or generic type from a bounded prefix. Requests still reject generic MIME.
 func AntigravityResponseMediaMIMEType(inline ojson.Result) string {
-	if mimeType := antigravityMediaMIMEType(inline); strings.TrimSpace(mimeType) != "" {
+	if mimeType := AntigravityMediaMIMEType(inline); strings.TrimSpace(mimeType) != "" {
 		if ValidateAntigravityMediaMIMEType(mimeType) == nil {
 			return mimeType
 		}
