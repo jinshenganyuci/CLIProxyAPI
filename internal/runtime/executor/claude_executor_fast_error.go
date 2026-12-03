@@ -59,7 +59,7 @@ func (e *claudeFastRequestError) IsRequestScoped() bool {
 	if e.IsCredentialScoped() {
 		return false
 	}
-	var quotaError claudeRateLimitError
+	var quotaError *claudeRateLimitError
 	if errors.As(e.cause, &quotaError) {
 		return false
 	}

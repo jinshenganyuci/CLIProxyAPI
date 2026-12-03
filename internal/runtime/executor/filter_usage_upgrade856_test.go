@@ -63,7 +63,8 @@ func TestV856AntigravityFilterRetainsUsageAndCompletedTail(t *testing.T) {
 				manager.SetConfig(cfg)
 				manager.SetRetryConfig(0, 0, 0)
 				manager.RegisterExecutor(NewAntigravityExecutor(cfg))
-				auth := &coreauth.Auth{ID: t.Name(), Provider: "antigravity", ProxyURL: selected.URL, Attributes: map[string]string{"base_url": "http://antigravity856.invalid"}, Metadata: map[string]any{"access_token": "synthetic856", "project_id": "synthetic", "expired": time.Now().Add(time.Hour).Format(time.RFC3339)}}
+				// Plain HTTP requires a loopback origin separate from the proxy listener.
+				auth := &coreauth.Auth{ID: t.Name(), Provider: "antigravity", ProxyURL: selected.URL, Attributes: map[string]string{"base_url": "http://127.0.0.1:1"}, Metadata: map[string]any{"access_token": "synthetic856", "project_id": "synthetic", "expired": time.Now().Add(time.Hour).Format(time.RFC3339)}}
 				if _, errRegister := manager.Register(t.Context(), auth); errRegister != nil {
 					t.Fatal(errRegister)
 				}

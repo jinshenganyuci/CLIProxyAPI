@@ -148,20 +148,25 @@ func TestV815StreamDeliveryPreservesCredentialProxyAdmissionAndPluginLifecycle(t
 			const model = "gemini-3.7-flash"
 			id := t.Name() + "-a"
 			otherID := t.Name() + "-z"
-			var requests, globalRequests atomic.Int32
+			var requests, unexpectedRequests atomic.Int32
 			global := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				globalRequests.Add(1)
-				http.Error(w, "unexpected global or alternate route", http.StatusBadGateway)
+				unexpectedRequests.Add(1)
+				http.Error(w, "unexpected direct, global, or alternate route", http.StatusBadGateway)
 			}))
 			t.Cleanup(global.Close)
+			// Antigravity accepts plain HTTP administrator endpoints only on loopback.
+			// Use the trap as the origin as well, so a direct request is counted.
+			upstreamHost := strings.TrimPrefix(global.URL, "http://")
 			entered := make(chan struct{}, 1)
 			release := make(chan struct{})
 			var once sync.Once
 			unblock := func() { once.Do(func() { close(release) }) }
 			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
-				if !r.URL.IsAbs() || r.URL.Host != "v815-upstream.invalid" || r.Header.Get("Authorization") != "Bearer synthetic-selected-token" {
-					t.Errorf("selected credential proxy was bypassed: %s", r.URL)
+				if r.Method != http.MethodPost || !r.URL.IsAbs() || r.URL.Host != upstreamHost || r.Header.Get("Authorization") != "Bearer synthetic-selected-token" {
+					t.Errorf("selected credential proxy received unexpected request: %s %s", r.Method, r.URL)
+					http.Error(w, "unexpected credential proxy request", http.StatusBadGateway)
+					return
 				}
 				_, _ = io.Copy(io.Discard, r.Body)
 				entered <- struct{}{}
@@ -180,6 +185,7 @@ func TestV815StreamDeliveryPreservesCredentialProxyAdmissionAndPluginLifecycle(t
 				<-r.Context().Done()
 			}))
 			t.Cleanup(proxy.Close)
+			t.Cleanup(proxy.CloseClientConnections)
 			t.Cleanup(unblock)
 			cfg := &config.Config{SDKConfig: config.SDKConfig{ProxyURL: global.URL}}
 			manager := coreauth.NewManager(nil, &coreauth.FillFirstSelector{}, nil)
@@ -194,7 +200,7 @@ func TestV815StreamDeliveryPreservesCredentialProxyAdmissionAndPluginLifecycle(t
 				}
 				auth, errRegister := manager.Register(ctx, &coreauth.Auth{
 					ID: authID, Provider: "antigravity", Status: coreauth.StatusActive, ProxyURL: proxyURL,
-					Attributes: map[string]string{"base_url": "http://v815-upstream.invalid"},
+					Attributes: map[string]string{"base_url": global.URL},
 					Metadata:   map[string]any{"access_token": "synthetic-selected-token", "expired": "2099-01-01T00:00:00Z", "project_id": "synthetic-project"},
 				})
 				if errRegister != nil {
@@ -297,8 +303,8 @@ func TestV815StreamDeliveryPreservesCredentialProxyAdmissionAndPluginLifecycle(t
 			if active, limit := manager.CredentialConcurrencySnapshot(otherID); active != 0 || limit != 10 {
 				t.Fatalf("pinned overflow borrowed the alternate credential: %d/%d", active, limit)
 			}
-			if requests.Load() != 1 || globalRequests.Load() != 0 || host.before.Load() != 1 || host.after.Load() != 1 || !strings.Contains(writer.Header().Get(logging.CPATraceIDHeader), selected.Index) {
-				t.Fatalf("proxy/plugin/trace boundaries changed: requests=%d fallback=%d before=%d after=%d trace=%s", requests.Load(), globalRequests.Load(), host.before.Load(), host.after.Load(), writer.Header().Get(logging.CPATraceIDHeader))
+			if requests.Load() != 1 || unexpectedRequests.Load() != 0 || host.before.Load() != 1 || host.after.Load() != 1 || !strings.Contains(writer.Header().Get(logging.CPATraceIDHeader), selected.Index) {
+				t.Fatalf("proxy/plugin/trace boundaries changed: requests=%d unexpected=%d before=%d after=%d trace=%s", requests.Load(), unexpectedRequests.Load(), host.before.Load(), host.after.Load(), writer.Header().Get(logging.CPATraceIDHeader))
 			}
 			select {
 			case duplicate := <-host.completions:

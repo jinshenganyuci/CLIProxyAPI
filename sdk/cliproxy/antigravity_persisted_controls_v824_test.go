@@ -15,6 +15,9 @@ import (
 )
 
 func TestV824AntigravityHintSaveProxyEditAndRestartKeepCredentialControls(t *testing.T) {
+	// Plain HTTP discovery endpoints must be loopback and administrator configured.
+	// Keep the test endpoint active when the file store reloads the credential.
+	t.Setenv("ANTIGRAVITY_MODEL_ENDPOINT_URL", "http://127.0.0.1:1")
 	resetAntigravityCapabilityCache()
 	t.Cleanup(resetAntigravityCapabilityCache)
 	var oldCalls, newCalls, globalCalls atomic.Int32
@@ -46,10 +49,9 @@ func TestV824AntigravityHintSaveProxyEditAndRestartKeepCredentialControls(t *tes
 	cfg := &config.Config{AuthDir: dir, SDKConfig: config.SDKConfig{ProxyURL: globalProxy.URL}}
 	svc := &Service{cfg: cfg, coreManager: manager, antigravityContext: ctx}
 	t.Cleanup(func() { cancel(); svc.WaitAntigravityProbes() })
-	auth := antigravityTestAuth("persist-controls.json", "http://capability.invalid")
+	auth := antigravityTestAuth("persist-controls.json", "")
 	auth.FileName = "persist-controls.json"
 	auth.Metadata["type"] = "antigravity"
-	auth.Metadata["base_url"] = "http://capability.invalid"
 	auth.Attributes[coreauth.AttributePath] = filepath.Join(dir, auth.FileName)
 	auth.ProxyURL = oldProxy.URL
 	auth.Metadata["proxy_url"] = oldProxy.URL
