@@ -34,15 +34,15 @@ func ParseGJSONBytesNoCopy(data []byte) ojson.Result {
 // scientific notation such as 1.5e2/"1.5e2" and 100.0/"100.0", with no surrounding
 // whitespace or leading zeros). Fractional values and values outside
 // [math.MinInt64, math.MaxInt64] return (0, false).
-func ParseExactJSONInt64(res gjson.Result) (int64, bool) {
-	if !res.Exists() || res.Type == gjson.Null {
+func ParseExactJSONInt64(res ojson.Result) (int64, bool) {
+	if !res.Exists() || res.Type == ojson.Null {
 		return 0, false
 	}
 	var raw string
 	switch res.Type {
-	case gjson.Number:
+	case ojson.Number:
 		raw = strings.TrimSpace(res.Raw)
-	case gjson.String:
+	case ojson.String:
 		raw = res.Str
 	default:
 		return 0, false
