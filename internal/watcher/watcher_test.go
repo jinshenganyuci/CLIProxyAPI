@@ -976,25 +976,38 @@ func TestHandleEventConfigChangeSchedulesReload(t *testing.T) {
 		t.Fatalf("failed to create auth dir: %v", err)
 	}
 	configPath := filepath.Join(tmpDir, "config.yaml")
-	if err := os.WriteFile(configPath, []byte("auth_dir: "+authDir+"\n"), 0o644); err != nil {
+	body := []byte(testConfigYAML(8317, authDir))
+	if err := os.WriteFile(configPath, body, 0o644); err != nil {
 		t.Fatalf("failed to write config file: %v", err)
 	}
 
-	var reloads int32
-	w := &Watcher{
-		authDir:        authDir,
-		configPath:     configPath,
-		lastAuthHashes: make(map[string]string),
-		reloadCallback: func(*config.Config) { atomic.AddInt32(&reloads, 1) },
-	}
-	w.SetConfig(&config.Config{AuthDir: authDir})
+	synctest.Test(t, func(t *testing.T) {
+		var reloads int
+		w := &Watcher{
+			authDir:        authDir,
+			configPath:     configPath,
+			lastAuthHashes: make(map[string]string),
+			reloadCallback: func(*config.Config) { reloads++ },
+		}
+		defer w.stopConfigReloadTimer()
+		w.SetConfig(&config.Config{AuthDir: authDir})
 
-	w.handleEvent(fsnotify.Event{Name: configPath, Op: fsnotify.Write})
+		w.handleEvent(fsnotify.Event{Name: configPath, Op: fsnotify.Write})
+		time.Sleep(configReloadDebounce - time.Nanosecond)
+		synctest.Wait()
+		if reloads != 0 {
+			t.Fatalf("config change reloaded before the debounce deadline: %d", reloads)
+		}
 
-	time.Sleep(400 * time.Millisecond)
-	if atomic.LoadInt32(&reloads) != 1 {
-		t.Fatalf("expected config change to trigger reload once, got %d", reloads)
-	}
+		time.Sleep(2 * time.Nanosecond)
+		synctest.Wait()
+		if reloads != 1 {
+			t.Fatalf("expected config change to trigger reload once, got %d", reloads)
+		}
+		if want := config.ComputeSourceHash(body); w.lastConfigHash != want {
+			t.Fatalf("applied config hash = %q, want %q", w.lastConfigHash, want)
+		}
+	})
 }
 
 func TestHandleEventAuthWriteTriggersUpdate(t *testing.T) {
