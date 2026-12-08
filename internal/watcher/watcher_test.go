@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/MoeForge/moego/json"
@@ -1738,40 +1739,40 @@ func TestPersistConfigAndAuthAsyncInvokePersister(t *testing.T) {
 }
 
 func TestScheduleConfigReloadDebounces(t *testing.T) {
-	tmp := t.TempDir()
-	authDir := tmp
-	cfgPath := tmp + "/config.yaml"
-	if err := os.WriteFile(cfgPath, []byte("auth_dir: "+authDir+"\n"), 0o644); err != nil {
+	authDir := t.TempDir()
+	cfgPath := filepath.Join(authDir, "config.yaml")
+	body := []byte(testConfigYAML(8317, authDir))
+	if err := os.WriteFile(cfgPath, body, 0o644); err != nil {
 		t.Fatalf("failed to write config: %v", err)
 	}
 
-	var reloads int32
-	w := &Watcher{
-		configPath:     cfgPath,
-		authDir:        authDir,
-		reloadCallback: func(*config.Config) { atomic.AddInt32(&reloads, 1) },
-	}
-	w.SetConfig(&config.Config{AuthDir: authDir})
-
-	w.scheduleConfigReload()
-	w.scheduleConfigReload()
-
-	deadline := time.Now().Add(time.Second)
-	for {
-		w.clientsMutex.RLock()
-		hashSet := w.lastConfigHash != ""
-		w.clientsMutex.RUnlock()
-		if hashSet {
-			break
+	synctest.Test(t, func(t *testing.T) {
+		var reloads int
+		w := &Watcher{
+			configPath:     cfgPath,
+			authDir:        authDir,
+			reloadCallback: func(*config.Config) { reloads++ },
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for debounced config reload")
+		w.SetConfig(&config.Config{AuthDir: authDir})
+
+		w.scheduleConfigReload()
+		time.Sleep(configReloadDebounce / 2)
+		w.scheduleConfigReload()
+		time.Sleep(configReloadDebounce/2 + time.Nanosecond)
+		synctest.Wait()
+		if reloads != 0 {
+			t.Fatalf("reloaded at the first event's deadline: %d", reloads)
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := atomic.LoadInt32(&reloads); got != 1 {
-		t.Fatalf("expected single debounced reload, got %d", got)
-	}
+
+		time.Sleep(configReloadDebounce / 2)
+		synctest.Wait()
+		if reloads != 1 {
+			t.Fatalf("expected single debounced reload, got %d", reloads)
+		}
+		if want := config.ComputeSourceHash(body); w.lastConfigHash != want {
+			t.Fatalf("applied config hash = %q, want %q", w.lastConfigHash, want)
+		}
+	})
 }
 
 func TestPrepareAuthUpdatesLockedForceAndDelete(t *testing.T) {

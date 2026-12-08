@@ -328,6 +328,7 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 	}
 	// Successful payloads need a receiver before they can count as delivered.
 	out := make(chan cliproxyexecutor.StreamChunk)
+	conductorDrainsCanceledStream := cliproxyauth.CanceledStreamErrorsDrained(ctx)
 	headersReady := make(chan http.Header, 1)
 	stopDeliverySupport := usage.SupportStreamDelivery(ctx)
 	handedOff = true
@@ -350,7 +351,7 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 		}
 		emitChunk := func(chunk cliproxyexecutor.StreamChunk) bool {
 			publishHeaders(activeHeaders)
-			if chunk.Err != nil && cliproxyauth.CanceledStreamErrorsDrained(ctx) {
+			if chunk.Err != nil && conductorDrainsCanceledStream {
 				// Preserve classified credential errors even after cancellation.
 				// The conductor still reads the attempt through channel closure.
 				out <- chunk
@@ -430,7 +431,10 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 				streamErr = deliveryErr
 			}
 			if streamErr != nil {
-				terminalConsumed := terminalDelivered && !deliveryTracked
+				// A direct consumer received the terminal payload on the unbuffered
+				// channel. If the conductor received it, prefer the HTTP acknowledgment
+				// when the caller supplies one.
+				terminalConsumed := terminalDelivered && (!deliveryTracked || !conductorDrainsCanceledStream)
 				if (terminalConsumed || nativeContinuationDelivered || (isKeepalive && keepaliveUsageDelivered)) && errors.Is(streamErr, context.Canceled) {
 					streamUsage.Publish(ctx, reporter)
 					reporter.EnsurePublished(ctx)
