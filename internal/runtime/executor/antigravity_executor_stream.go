@@ -326,7 +326,8 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 	if isContinuationReq && incomingContToken != "" {
 		resumedReplayAcc = peekAntigravityPendingContinuationReplay(sigOwnershipScope, incomingContToken)
 	}
-	out := make(chan cliproxyexecutor.StreamChunk, 1)
+	// Successful payloads need a receiver before they can count as delivered.
+	out := make(chan cliproxyexecutor.StreamChunk)
 	headersReady := make(chan http.Header, 1)
 	stopDeliverySupport := usage.SupportStreamDelivery(ctx)
 	handedOff = true
@@ -349,44 +350,14 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 		}
 		emitChunk := func(chunk cliproxyexecutor.StreamChunk) bool {
 			publishHeaders(activeHeaders)
-			if chunk.Err != nil {
-				queueErrorChunk := func() bool {
-					select {
-					case out <- chunk:
-						return true
-					default:
-					}
-					// When ctx is already canceled and an unread non-error payload
-					// chunk occupies the single buffer slot, evict it so the
-					// classified upstream error reaches the conductor drain without
-					// blocking.
-					select {
-					case stale := <-out:
-						if stale.Err != nil {
-							select {
-							case out <- stale:
-							default:
-							}
-							return false
-						}
-					default:
-					}
-					select {
-					case out <- chunk:
-						return true
-					default:
-						return false
-					}
-				}
-				if ctx.Err() != nil {
-					return queueErrorChunk()
-				}
-				select {
-				case out <- chunk:
-					return true
-				case <-ctx.Done():
-					return queueErrorChunk()
-				}
+			if chunk.Err != nil && cliproxyauth.CanceledStreamErrorsDrained(ctx) {
+				// Preserve classified credential errors even after cancellation.
+				// The conductor still reads the attempt through channel closure.
+				out <- chunk
+				return true
+			}
+			if ctx.Err() != nil {
+				return false
 			}
 			select {
 			case out <- chunk:
@@ -454,13 +425,13 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 			if streamErr == nil {
 				streamErr = ctx.Err()
 			}
-			if deliveryErr, tracked := usage.WaitStreamDelivery(ctx); tracked {
-				if streamErr == nil || errors.Is(streamErr, context.Canceled) {
-					streamErr = deliveryErr
-				}
+			deliveryErr, deliveryTracked := usage.WaitStreamDelivery(ctx)
+			if deliveryTracked && (streamErr == nil || errors.Is(streamErr, context.Canceled)) {
+				streamErr = deliveryErr
 			}
 			if streamErr != nil {
-				if (terminalDelivered || nativeContinuationDelivered || (isKeepalive && keepaliveUsageDelivered)) && errors.Is(streamErr, context.Canceled) {
+				terminalConsumed := terminalDelivered && !deliveryTracked
+				if (terminalConsumed || nativeContinuationDelivered || (isKeepalive && keepaliveUsageDelivered)) && errors.Is(streamErr, context.Canceled) {
 					streamUsage.Publish(ctx, reporter)
 					reporter.EnsurePublished(ctx)
 					return

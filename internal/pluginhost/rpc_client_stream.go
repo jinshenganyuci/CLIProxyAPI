@@ -2,6 +2,7 @@ package pluginhost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -22,7 +23,7 @@ func (a *rpcPluginAdapter) ExecuteStream(ctx context.Context, req pluginapi.Exec
 		return pluginapi.ExecutorStreamResponse{}, fmt.Errorf("plugin stream callback instance is closed")
 	}
 	if !a.host.addCallbackCleanup(callbackID, func() {
-		a.host.streams.close(streamID, "plugin executor callback scope closed")
+		_ = a.host.streams.closeForCaller(a.id, a.instance, streamID, errors.New("plugin executor callback scope closed"), nil)
 	}) {
 		cleanup()
 		return pluginapi.ExecutorStreamResponse{}, fmt.Errorf("plugin stream callback scope is closed")

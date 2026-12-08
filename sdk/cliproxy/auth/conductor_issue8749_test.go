@@ -3,7 +3,9 @@ package auth
 import (
 	"context"
 	"net/http"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
@@ -28,11 +30,17 @@ func (s *mutatingManagerOwnedStore) Save(ctx context.Context, auth *Auth) (strin
 }
 
 func TestPersistMetadataEntry_PreservesConcurrentRefreshRevocation(t *testing.T) {
-	ctx := context.Background()
+	synctest.Test(t, testPersistMetadataEntryPreservesConcurrentRefreshRevocation)
+}
+
+func testPersistMetadataEntryPreservesConcurrentRefreshRevocation(t *testing.T) {
+	ctx := t.Context()
 	store := &blockingEnrichingAuthStore{
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 	}
+	releaseStore := sync.OnceFunc(func() { close(store.release) })
+	defer releaseStore()
 	manager := NewManager(store, nil, nil)
 	exec := &issue8696RefreshExecutor{id: "antigravity"}
 	manager.RegisterExecutor(exec)
@@ -82,15 +90,21 @@ func TestPersistMetadataEntry_PreservesConcurrentRefreshRevocation(t *testing.T)
 		terminalUnauthorized: true,
 		credentialScoped:     true,
 	}
-	_ = manager.recordRefreshFailure(ctx, base.ID, base.Clone(), "at-live", 0, false, revokeAt, revokeErr)
-
-	duringIO, ok := manager.GetByID(base.ID)
-	if !ok || !duringIO.RequiresSignIn || duringIO.RejectedRefreshToken != "rt-live" || duringIO.RejectedAccessToken != "at-live" {
-		t.Fatalf("expected concurrent revocation to be recorded during I/O, got %+v", duringIO)
+	revoked := make(chan struct{})
+	go func() {
+		_ = manager.recordRefreshFailure(ctx, base.ID, base.Clone(), "at-live", 0, false, revokeAt, revokeErr)
+		close(revoked)
+	}()
+	synctest.Wait()
+	select {
+	case <-revoked:
+		t.Fatal("revocation completed before the pending durable save released the credential gate")
+	default:
 	}
 
-	close(store.release)
+	releaseStore()
 	res := <-done
+	<-revoked
 	if !res.persisted || res.preempted {
 		t.Fatalf("PersistMetadataEntry = (%v, %v), want (true, false)", res.persisted, res.preempted)
 	}

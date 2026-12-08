@@ -16,6 +16,14 @@ import (
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
 
+type canceledStreamDrainContextKey struct{}
+
+// CanceledStreamErrorsDrained reports whether the conductor drains an execution
+// attempt after cancellation, including before a stream returns its first payload.
+func CanceledStreamErrorsDrained(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(canceledStreamDrainContextKey{}) == true
+}
+
 func discardStreamChunks(ch <-chan cliproxyexecutor.StreamChunk) {
 	if ch == nil {
 		return
@@ -1129,6 +1137,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 			activeAuth = attemptActiveAuth
 			var attemptCtx context.Context
 			attemptCtx, cancelAttempt = context.WithCancel(parent)
+			attemptCtx = context.WithValue(attemptCtx, canceledStreamDrainContextKey{}, true)
 			attemptCtx = m.withExecutionAuthRefresh(attemptCtx, executionAuthRefreshOptions{
 				ephemeral: ephemeralResult,
 				onAuthUpdated: func(updated *Auth) {

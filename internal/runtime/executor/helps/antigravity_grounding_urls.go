@@ -3,6 +3,7 @@ package helps
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/httptransport"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -34,12 +36,36 @@ const (
 type antigravityGroundingURLCacheKey struct {
 	baseURL     string
 	originalURI string
+	proxy       [sha256.Size]byte
 }
 
 var antigravityGroundingURLCache = NewBoundedLRU[antigravityGroundingURLCacheKey, string](antigravityGroundingURLCacheCapacity)
 
 func resetAntigravityGroundingURLCache() {
 	antigravityGroundingURLCache.Purge()
+}
+
+// Grounding cache entries may only be reused for the same selected egress route.
+func antigravityGroundingProxyFingerprint(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth) ([sha256.Size]byte, bool) {
+	proxyURL, errResolve := ResolveExecutionProxy(ctx, cfg, auth)
+	if errResolve != nil {
+		return [sha256.Size]byte{}, false
+	}
+	setting, errParse := proxyutil.Parse(proxyURL)
+	if errParse != nil {
+		return [sha256.Size]byte{}, false
+	}
+	switch setting.Mode {
+	case proxyutil.ModeDirect:
+		return sha256.Sum256([]byte("direct")), true
+	case proxyutil.ModeProxy:
+		if !proxyutil.ValidRequestProxy(proxyURL) {
+			return [sha256.Size]byte{}, false
+		}
+		return sha256.Sum256([]byte(setting.URL.String())), true
+	default:
+		return [sha256.Size]byte{}, true
+	}
 }
 
 func isAntigravityVertexSearchRedirect(rawURL string) bool {
@@ -116,7 +142,11 @@ func resolveAntigravityGroundingURLViaRewriteURI(ctx context.Context, cfg *confi
 	if trimmedBase == "" || trimmedToken == "" || cliproxyauth.IsAntigravityAICodeHost(trimmedBase) {
 		return rawURL
 	}
-	cacheKey := antigravityGroundingURLCacheKey{baseURL: trimmedBase, originalURI: rawURL}
+	proxy, validRoute := antigravityGroundingProxyFingerprint(ctx, cfg, auth)
+	if !validRoute {
+		return rawURL
+	}
+	cacheKey := antigravityGroundingURLCacheKey{baseURL: trimmedBase, originalURI: rawURL, proxy: proxy}
 	if cached, ok := antigravityGroundingURLCache.Get(cacheKey); ok && cached != "" {
 		return cached
 	}
@@ -190,9 +220,14 @@ func resolveAntigravityGroundingURL(ctx context.Context, cfg *config.Config, aut
 	if !isAntigravityVertexSearchRedirect(rawURL) {
 		return rawURL
 	}
+	proxy, validRoute := antigravityGroundingProxyFingerprint(ctx, cfg, auth)
+	if !validRoute {
+		return rawURL
+	}
 	cacheKey := antigravityGroundingURLCacheKey{
 		baseURL:     antigravityGroundingHeadCacheKey,
 		originalURI: rawURL,
+		proxy:       proxy,
 	}
 	if cached, ok := antigravityGroundingURLCache.Get(cacheKey); ok && cached != "" {
 		return cached
@@ -285,6 +320,10 @@ func ResolveAntigravityGroundingURLsWithTokenDoc(ctx context.Context, cfg *confi
 	if !chunks.IsArray() {
 		return false
 	}
+	proxy, validRoute := antigravityGroundingProxyFingerprint(ctx, cfg, auth)
+	if !validRoute {
+		return false
+	}
 
 	trimmedBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	trimmedToken := strings.TrimSpace(accessToken)
@@ -314,6 +353,7 @@ func ResolveAntigravityGroundingURLsWithTokenDoc(ctx context.Context, cfg *confi
 		if cached, ok := antigravityGroundingURLCache.Get(antigravityGroundingURLCacheKey{
 			baseURL:     cacheBaseURL,
 			originalURI: uri,
+			proxy:       proxy,
 		}); ok && cached != "" {
 			resolved[uri] = cached
 			continue
@@ -379,6 +419,7 @@ func ResolveAntigravityGroundingURLsWithTokenDoc(ctx context.Context, cfg *confi
 				antigravityGroundingURLCache.Set(antigravityGroundingURLCacheKey{
 					baseURL:     cacheBaseURL,
 					originalURI: rawURI,
+					proxy:       proxy,
 				}, resolvedURI)
 			}
 		}
