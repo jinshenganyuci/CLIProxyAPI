@@ -39,7 +39,7 @@ func TestResponsesWebsocketTrafficCountsPayloadAndTerminalOnce(t *testing.T) {
 		writer.meter = meter
 		ctx, cancel := context.WithCancelCause(traffic.WithMeter(request.Context(), meter))
 		var epoch atomic.Uint64
-		input, inputDone := readResponsesWebsocketInput(ctx, cancel, conn, func([]byte) error { return nil }, newResponsesLocalInterrupt(), writer, nil, &epoch)
+		input, inputDone := readResponsesWebsocketInput(ctx, cancel, conn, func([]byte) error { return nil }, newResponsesLocalInterrupt(), writer, nil, &epoch, nil)
 		var result error
 		defer func() {
 			cancel(nil)

@@ -656,7 +656,7 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 	now := time.Now()
 	if !existing.Disabled && existing.Status != StatusDisabled && !auth.Disabled && auth.Status != StatusDisabled {
 		if isFileSnapshot {
-			auth.ModelStates = existing.ModelStates
+			auth.ModelStates = cloneModelStates(existing.ModelStates)
 			// File observations retain runtime cooldowns, but a new token must
 			// schedule refresh from its own expiry rather than an older backoff.
 			if !credentialMaterialChanged(existing, auth) {
@@ -665,7 +665,7 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 				auth.RefreshFailures = existing.RefreshFailures
 			}
 		} else if len(auth.ModelStates) == 0 && len(existing.ModelStates) > 0 {
-			auth.ModelStates = existing.ModelStates
+			auth.ModelStates = cloneModelStates(existing.ModelStates)
 		}
 		if isFileSnapshot || (credChanged && mode == updateModeReplace && existing.Quota.Exceeded && existing.Quota.NextRecoverAt.After(now) && !auth.Quota.NextRecoverAt.After(now)) {
 			if (auth.Status == "" || auth.Status == StatusActive) && existing.Status != "" {
@@ -688,8 +688,10 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 			auth.quotaForceCooldownUntil = existing.quotaForceCooldownUntil
 			auth.credQuotaForceUntil = existing.credQuotaForceUntil
 			auth.credentialRetryAfter = existing.credentialRetryAfter
+			auth.authCredentialRebindUntil = existing.authCredentialRebindUntil
 			auth.nonAuthCredentialRetryAfter = existing.nonAuthCredentialRetryAfter
 			auth.nonAuthCredentialLastError = cloneError(existing.nonAuthCredentialLastError)
+			auth.nonAuthCredentialRebindUntil = existing.nonAuthCredentialRebindUntil
 			auth.nonQuotaCooldownUntil = existing.nonQuotaCooldownUntil
 			auth.forceCooldownSeeded = existing.forceCooldownSeeded
 		}
@@ -730,7 +732,7 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 			}
 			// Preserve cooldown fields; keep the newest observation snapshot.
 			observation := mergeQuotaObservation(auth.Quota, existing.Quota)
-			auth.Quota = existing.Quota
+			auth.Quota = existing.Quota.Clone()
 			auth.Quota.ObservedAt = observation.ObservedAt
 			auth.Quota.Signals = observation.Signals
 			auth.cooldownRecordedSeq = existing.cooldownRecordedSeq
@@ -739,8 +741,10 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 			auth.credQuotaForceUntil = existing.credQuotaForceUntil
 			if !clearedAuthGrantRetry {
 				auth.credentialRetryAfter = existing.credentialRetryAfter
+				auth.authCredentialRebindUntil = existing.authCredentialRebindUntil
 				auth.nonAuthCredentialRetryAfter = existing.nonAuthCredentialRetryAfter
 				auth.nonAuthCredentialLastError = cloneError(existing.nonAuthCredentialLastError)
+				auth.nonAuthCredentialRebindUntil = existing.nonAuthCredentialRebindUntil
 				auth.nonQuotaCooldownUntil = existing.nonQuotaCooldownUntil
 			}
 			auth.forceCooldownSeeded = existing.forceCooldownSeeded
@@ -755,8 +759,10 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 			auth.quotaForceCooldownUntil = existing.quotaForceCooldownUntil
 			auth.credQuotaForceUntil = existing.credQuotaForceUntil
 			auth.credentialRetryAfter = existing.credentialRetryAfter
+			auth.authCredentialRebindUntil = existing.authCredentialRebindUntil
 			auth.nonAuthCredentialRetryAfter = existing.nonAuthCredentialRetryAfter
 			auth.nonAuthCredentialLastError = cloneError(existing.nonAuthCredentialLastError)
+			auth.nonAuthCredentialRebindUntil = existing.nonAuthCredentialRebindUntil
 			auth.nonQuotaCooldownUntil = existing.nonQuotaCooldownUntil
 			auth.forceCooldownSeeded = existing.forceCooldownSeeded
 			if auth.LastError == nil && existing.LastError != nil {
@@ -928,6 +934,13 @@ func reconcileReenabledAuthState(auth, existing *Auth, now time.Time) bool {
 		return false
 	}
 	changed := clearTOSViolationMetadata(auth)
+	if clearClaudeAccountOnHoldMetadata(auth) {
+		changed = true
+	}
+	if isClaudeAccountOnHoldResultError(auth.RefreshError) {
+		auth.RefreshError = nil
+		changed = true
+	}
 	for _, state := range auth.ModelStates {
 		if state == nil || state.Status != StatusDisabled {
 			continue

@@ -65,7 +65,9 @@ func (s *Service) Run(ctx context.Context) error {
 		forceHomeRuntimeConfig(s.cfg)
 		cfg = s.cfg
 		s.cfgMu.Unlock()
-		s.applyKVStoreConfig(cfg)
+		if errKV := s.applyKVStoreConfig(cfg); errKV != nil {
+			log.Warnf("could not apply initial local kv store configuration: %v", errKV)
+		}
 		redisqueue.SetUsageStatisticsEnabled(true)
 	}
 
@@ -81,7 +83,9 @@ func (s *Service) Run(ctx context.Context) error {
 		if errEnsureAuthDir := s.ensureAuthDir(); errEnsureAuthDir != nil {
 			return errEnsureAuthDir
 		}
-		s.applyKVStoreConfig(cfg)
+		if errKV := s.applyKVStoreConfig(cfg); errKV != nil {
+			log.Warnf("could not apply initial local kv store configuration: %v", errKV)
+		}
 	}
 
 	s.applyRetryConfig(cfg)
@@ -465,16 +469,16 @@ func (s *Service) startModelCatalogUpdaters(ctx context.Context) {
 	s.cfgMu.RUnlock()
 	proxyURL := ""
 	if cfg != nil {
-		registry.StartModelCatalogUpdaters(ctx, cfg.Models, cfg.Home.Enabled)
+		registry.StartModelCatalogUpdatersWithProxyProvider(ctx, cfg.Models, cfg.Home.Enabled, s.currentProxyURL)
 		proxyURL = cfg.ProxyURL
 	}
 	s.xaiVersionContext = ctx
 	s.xaiVersionProxyURL = strings.TrimSpace(proxyURL)
 	executor.StartXAIVersionUpdater(ctx, s.xaiVersionProxyURL)
-	sdkAuth.StartAntigravityVersionUpdaterWithProxyProvider(ctx, s.antigravityVersionProxyURL)
+	sdkAuth.StartAntigravityVersionUpdaterWithProxyProvider(ctx, s.currentProxyURL)
 }
 
-func (s *Service) antigravityVersionProxyURL() string {
+func (s *Service) currentProxyURL() string {
 	cfg := s.currentConfig()
 	if cfg == nil {
 		return ""

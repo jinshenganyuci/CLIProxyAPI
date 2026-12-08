@@ -410,7 +410,8 @@ func isAllowedV8GroupField(provider, field string) bool {
 		return true
 	}
 	return provider == "vertex" && field == "interactions" ||
-		(provider == "gemini" || provider == "interactions") && field == "allow-vertex-signatures"
+		(provider == "gemini" || provider == "interactions") && field == "allow-vertex-signatures" ||
+		provider == "codex" && field == "disable-image-generation"
 }
 
 func expandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
@@ -430,12 +431,18 @@ func expandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
 			return nil, err
 		}
 		if provider == "openai-compatibility" {
+			if yamlPath(group, "disable-image-generation") != nil {
+				return nil, fmt.Errorf("api-keys.%s: unsupported group field disable-image-generation", provider)
+			}
 			item := deepCopyNode(group)
 			deleteYAMLPath(item, "keys")
 			deleteYAMLPath(item, "auth_index")
 			deleteYAMLPath(item, "auth-index")
 			cleanKeys := deepCopyNode(keys)
 			for _, k := range cleanKeys.Content {
+				if yamlPath(k, "disable-image-generation") != nil {
+					return nil, fmt.Errorf("api-keys.%s: unsupported key field disable-image-generation", provider)
+				}
 				deleteYAMLPath(k, "auth_index")
 				deleteYAMLPath(k, "auth-index")
 			}
@@ -467,6 +474,9 @@ func expandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
 				field := key.Content[i].Value
 				if field == "auth_index" || field == "auth-index" {
 					continue
+				}
+				if field == "disable-image-generation" && provider != "codex" {
+					return nil, fmt.Errorf("api-keys.%s: unsupported key field %s", provider, field)
 				}
 				if key.Content[i+1].Tag == "!!null" {
 					continue

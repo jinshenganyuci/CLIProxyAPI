@@ -5,43 +5,45 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/home"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
-	log "github.com/sirupsen/logrus"
 )
 
-func (s *Service) applyKVStoreConfig(cfg *config.Config) {
-	cache.SetThoughtSignatureTTL(cfg.EffectiveThoughtSignatureTTL())
+func (s *Service) applyKVStoreConfig(cfg *config.Config) error {
 	if s == nil {
-		return
+		return nil
 	}
 	s.kvStoreMu.Lock()
 	defer s.kvStoreMu.Unlock()
 	if s.kvStoreClosed {
-		return
+		return nil
 	}
 	s.kvStoreManaged = true
-	s.configureKVStoreLocked(cfg)
+	return s.configureKVStoreLocked(cfg)
 }
 
-func (s *Service) reloadKVStoreConfig(cfg *config.Config) {
+func (s *Service) reloadKVStoreConfig(cfg *config.Config) error {
 	if s == nil {
-		return
+		return nil
 	}
 	s.kvStoreMu.Lock()
 	defer s.kvStoreMu.Unlock()
 	if !s.kvStoreManaged || s.kvStoreClosed {
-		return
+		return nil
 	}
-	s.configureKVStoreLocked(cfg)
+	return s.configureKVStoreLocked(cfg)
 }
 
-func (s *Service) configureKVStoreLocked(cfg *config.Config) {
+func (s *Service) configureKVStoreLocked(cfg *config.Config) error {
+	cache.SetThoughtSignatureTTL(cfg.EffectiveThoughtSignatureTTL())
 	if cfg == nil || cfg.Home.Enabled || home.Current() != nil || cfg.KVStore.Disabled {
-		if errShutdown := kvstore.ShutdownLocal(); errShutdown != nil {
-			log.Errorf("failed to shutdown local kv store: %v", errShutdown)
-		}
-		return
+		return kvstore.ShutdownLocal()
 	}
-	_ = kvstore.ConfigureLocal(true, cfg.EffectiveKVStorePath())
+	return kvstore.ConfigureLocal(
+		true,
+		cfg.EffectiveKVStorePath(),
+		kvstore.WithSyncMode(cfg.EffectiveKVStoreSyncMode()),
+		kvstore.WithSyncInterval(cfg.EffectiveKVStoreSyncInterval()),
+		kvstore.WithTTLRefreshThreshold(cfg.EffectiveKVStoreTTLRefreshThreshold()),
+	)
 }
 
 func (s *Service) shutdownKVStore() error {
