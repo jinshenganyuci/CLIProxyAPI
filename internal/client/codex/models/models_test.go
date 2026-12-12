@@ -2250,20 +2250,21 @@ func TestCodexClientModelsResponse_NamedTemplateFiltersUnsupportedModalities(t *
 	}
 }
 
-func TestCodexClientModelsResponse_EmbeddedGPT62SolAndGPT55OmitAudio(t *testing.T) {
+func TestCodexClientModelsResponse_EmbeddedTemplatesOmitUnsupportedAudio(t *testing.T) {
 	resp := BuildResponseForClient([]map[string]any{
+		{"id": "gpt-6.3-astra"},
 		{"id": "gpt-6.2-sol"},
 		{"id": "gpt-5.5"},
 	}, func(string) []string { return []string{"codex"} }, false, "0.167.1")
 	models, ok := resp["models"].([]map[string]any)
-	if !ok || len(models) != 2 {
-		t.Fatalf("models = %#v, want 2 entries", resp["models"])
+	if !ok || len(models) != 3 {
+		t.Fatalf("models = %#v, want 3 entries", resp["models"])
 	}
 	bySlug := make(map[string]map[string]any, len(models))
 	for _, entry := range models {
 		bySlug[stringModelValue(entry, "slug")] = entry
 	}
-	for _, slug := range []string{"gpt-6.2-sol", "gpt-5.5"} {
+	for _, slug := range []string{"gpt-6.3-astra", "gpt-6.2-sol", "gpt-5.5"} {
 		entry, exists := bySlug[slug]
 		if !exists {
 			t.Fatalf("missing %s entry", slug)

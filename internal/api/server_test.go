@@ -2252,11 +2252,12 @@ func TestModelsWithClientVersionReturnsCodexCatalog(t *testing.T) {
 	if sol62 == nil {
 		t.Fatal("expected gpt-6.2-sol codex catalog entry")
 	}
-	for _, entry := range []map[string]any{gpt55, sol62} {
-		tiers, ok := entry["service_tiers"].([]any)
-		if !ok || len(tiers) != 2 || !hasCodexServiceTier(tiers, "priority") || !hasCodexServiceTier(tiers, "ultrafast") {
-			t.Fatalf("%v service_tiers = %#v, want priority and ultrafast", entry["slug"], entry["service_tiers"])
-		}
+	// The generated gpt-5.5 baseline inherits Astra's tiers, not Sol's.
+	if tiers, ok := gpt55["service_tiers"].([]any); !ok || len(tiers) != 1 || !hasCodexServiceTier(tiers, "priority") {
+		t.Fatalf("gpt-5.5 service_tiers = %#v, want priority only", gpt55["service_tiers"])
+	}
+	if tiers, ok := sol62["service_tiers"].([]any); !ok || len(tiers) != 2 || !hasCodexServiceTier(tiers, "priority") || !hasCodexServiceTier(tiers, "ultrafast") {
+		t.Fatalf("gpt-6.2-sol service_tiers = %#v, want priority and ultrafast", sol62["service_tiers"])
 	}
 	if custom == nil {
 		t.Fatal("expected custom model codex catalog entry")
