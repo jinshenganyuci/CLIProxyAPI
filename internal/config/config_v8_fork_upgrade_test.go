@@ -226,3 +226,24 @@ func assertForkConfigEquivalent(t *testing.T, want, got *Config) {
 		t.Fatal("effective serialized settings changed across migration/save/restore")
 	}
 }
+
+func TestV8VertexStreamingArgumentsWithInteractions(t *testing.T) {
+	cfg, err := ParseConfigBytes([]byte(`api-keys:
+  vertex:
+    - name: vertex-test
+      interactions: true
+      stream-function-call-arguments: true
+      keys:
+        - api-key: synthetic
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.VertexCompatAPIKey) != 1 {
+		t.Fatalf("got %d Vertex keys, want one", len(cfg.VertexCompatAPIKey))
+	}
+	key := cfg.VertexCompatAPIKey[0]
+	if key.Interactions == nil || !*key.Interactions || !key.StreamFunctionCallArguments {
+		t.Fatal("Vertex group did not preserve both options")
+	}
+}
