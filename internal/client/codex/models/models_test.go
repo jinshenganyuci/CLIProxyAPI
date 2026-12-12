@@ -2326,3 +2326,28 @@ func TestCodexClientModelsResponse_EmbeddedTemplatesOmitUnsupportedAudio(t *test
 		}
 	}
 }
+
+func TestCodexModesNeverBecomeFallbackDefaults(t *testing.T) {
+	for _, mode := range []string{"ultra", "persistent"} {
+		t.Run(mode, func(t *testing.T) {
+			preset := map[string]any{"effort": mode}
+			entry := map[string]any{
+				"model_messages": map[string]any{
+					"persistent_instructions": "Continue",
+					"persistent_turn_budget":  map[string]any{"budget_seconds": 60},
+				},
+				"default_reasoning_level":    mode,
+				"supported_reasoning_levels": []any{preset, map[string]any{"effort": "medium"}},
+			}
+			sanitizeCodexClientReasoningMetadata(entry, "0.177.1")
+			if entry["default_reasoning_level"] != "medium" || len(entry["supported_reasoning_levels"].([]any)) != 2 {
+				t.Fatalf("mode sorted before ordinary level: %v", entry)
+			}
+			entry["supported_reasoning_levels"] = []any{preset}
+			sanitizeCodexClientReasoningMetadata(entry, "0.177.1")
+			if _, exists := entry["default_reasoning_level"]; exists || len(entry["supported_reasoning_levels"].([]any)) != 0 {
+				t.Fatalf("expected no defaults for mode-only template: %v", entry)
+			}
+		})
+	}
+}

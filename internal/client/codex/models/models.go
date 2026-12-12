@@ -925,7 +925,9 @@ func sanitizeCodexClientReasoningMetadata(entry map[string]any, clientVersion st
 	}
 
 	levels := make([]any, 0, len(rawLevels))
-	allowedDefaults := make(map[string]struct{}, len(rawLevels))
+	firstLevel := ""
+	defaultLevel := normalizeCodexClientReasoningLevel(stringModelValue(entry, "default_reasoning_level"), clientVersion)
+	defaultAllowed := false
 	for _, rawLevelEntry := range rawLevels {
 		levelEntry, ok := rawLevelEntry.(map[string]any)
 		if !ok {
@@ -946,18 +948,22 @@ func sanitizeCodexClientReasoningMetadata(entry map[string]any, clientVersion st
 		clonedEntry := cloneCodexClientModelMap(levelEntry)
 		clonedEntry["effort"] = level
 		levels = append(levels, clonedEntry)
-		allowedDefaults[level] = struct{}{}
+		if level != "ultra" && level != "persistent" {
+			if firstLevel == "" {
+				firstLevel = level
+			}
+			defaultAllowed = defaultAllowed || defaultLevel == level
+		}
 	}
 
-	if len(levels) == 0 {
-		entry["supported_reasoning_levels"] = levels
+	if firstLevel == "" {
+		entry["supported_reasoning_levels"] = []any{}
 		delete(entry, "default_reasoning_level")
 		return
 	}
 
-	defaultLevel := normalizeCodexClientReasoningLevel(stringModelValue(entry, "default_reasoning_level"), clientVersion)
-	if _, ok := allowedDefaults[defaultLevel]; !ok || defaultLevel == "ultra" || defaultLevel == "persistent" {
-		defaultLevel = stringModelValue(levels[0].(map[string]any), "effort")
+	if !defaultAllowed {
+		defaultLevel = firstLevel
 	}
 
 	entry["supported_reasoning_levels"] = levels
