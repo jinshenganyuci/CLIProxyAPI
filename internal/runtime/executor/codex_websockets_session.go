@@ -403,6 +403,36 @@ func sendTerminalWebsocketRead(ch chan<- codexWebsocketRead, done <-chan struct{
 	return invalidated
 }
 
+func (s *codexWebsocketSession) parentEffort(conn *websocket.Conn, id string) string {
+	if s == nil || id == "" {
+		return ""
+	}
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	if s.responseStateConn != conn {
+		return ""
+	}
+	return s.terminalResponseIDs.Effort(id)
+}
+
+func (s *codexWebsocketSession) inheritEffort(conn *websocket.Conn, reporter *helps.UsageReporter, body []byte) string {
+	parent := strings.TrimSpace(ojson.GetBytesNoCopy(body, "previous_response_id").String())
+	return reporter.InheritCodexEffort(s.parentEffort(conn, parent))
+}
+
+func (s *codexWebsocketSession) rememberEffort(conn *websocket.Conn, payload []byte, update string) {
+	if s == nil || update == "" {
+		return
+	}
+	id := ojson.GetBytesNoCopy(payload, "response.id").String()
+	s.activeMu.Lock()
+	// Only the read loop can mark a response terminal. Do not retain the event buffer.
+	if s.responseStateConn == conn {
+		s.terminalResponseIDs.SetEffort(id, update)
+	}
+	s.activeMu.Unlock()
+}
+
 func (s *codexWebsocketSession) configureConn(conn *websocket.Conn) {
 	if s == nil || conn == nil {
 		return

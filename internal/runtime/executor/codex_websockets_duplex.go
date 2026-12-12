@@ -41,7 +41,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 	ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options,
 	sess *codexWebsocketSession, conn *websocket.Conn, readCh chan codexWebsocketRead,
 	input <-chan cliproxyexecutor.WebsocketInput, initial *codexWebsocketPrepared,
-	initialReporter *helps.UsageReporter, headers http.Header, unlock func(),
+	initialReporter *helps.UsageReporter, effortUpdate string, headers http.Header, unlock func(),
 ) *cliproxyexecutor.StreamResult {
 	streamCtx, cancel := context.WithCancel(ctx)
 	// Duplex successors bypass dispatch, including automatic steering responses.
@@ -945,11 +945,12 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 		}
 		reporter := initialReporter
 		type responseState struct {
-			prepared *codexWebsocketPrepared
-			reporter *helps.UsageReporter
-			output   map[int64][]byte
-			fallback [][]byte
-			complete bool
+			prepared     *codexWebsocketPrepared
+			reporter     *helps.UsageReporter
+			output       map[int64][]byte
+			fallback     [][]byte
+			complete     bool
+			effortUpdate string
 		}
 		responses := make(map[string]*responseState)
 		defer func() {
@@ -1140,7 +1141,8 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 					currentSessionReceipt = pending[0].sessionReceipt
 					currentSessionReceipt.Observe(payload)
 				}
-				automaticActive = !firstResponse && len(pending) == 0
+				automatic := !firstResponse && len(pending) == 0
+				automaticActive = automatic
 				if len(pending) > 0 {
 					current, pending = pending[0], pending[1:]
 				}
@@ -1178,19 +1180,27 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 					}
 					responseOrder = responseOrder[1:]
 				}
-				wasFirstResponse := firstResponse
 				firstResponse = false
 				responseActive = true
 				releaseSteeringSettings(parent)
 				metadataMu.Unlock()
 				wakeWriter()
-				if !wasFirstResponse {
+				if !establishing {
 					reporter = helps.NewExecutorUsageReporter(followupCtx, e, req.Model, auth)
 					reporter.SetUpstreamModel(current.upstreamModel)
-					reporter.SetTranslatedReasoningEffort(current.clientBody, current.to.String())
+					reporter.SetCodexWebsocketMetadata(current.clientBody)
+					if automatic {
+						parentUpdate := sess.parentEffort(conn, parent)
+						if state := responses[parent]; state != nil {
+							parentUpdate = state.effortUpdate
+						}
+						effortUpdate = reporter.InheritCodexEffort(parentUpdate)
+					} else {
+						effortUpdate = sess.inheritEffort(conn, reporter, current.clientBody)
+					}
 					reporter.StartResponseTTFT()
 				}
-				responses[responseID] = &responseState{prepared: &snapshot, reporter: reporter, output: make(map[int64][]byte)}
+				responses[responseID] = &responseState{prepared: &snapshot, reporter: reporter, effortUpdate: effortUpdate, output: make(map[int64][]byte)}
 			}
 			eventPrepared, eventReporter := current, reporter
 			eventResponseID := ojson.GetBytes(payload, "response.id").String()
@@ -1293,7 +1303,8 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 					}
 					eventReporter = helps.NewExecutorUsageReporter(followupCtx, e, req.Model, auth)
 					eventReporter.SetUpstreamModel(eventPrepared.upstreamModel)
-					eventReporter.SetTranslatedReasoningEffort(eventPrepared.clientBody, eventPrepared.to.String())
+					eventReporter.SetCodexWebsocketMetadata(eventPrepared.clientBody)
+					sess.inheritEffort(conn, eventReporter, eventPrepared.clientBody)
 					terminalDeliveryPending = true
 				} else if !ambiguous {
 					rejectedID := failedID
@@ -1407,6 +1418,12 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				}
 				terminalDeliveryPending = true
 				metadataMu.Unlock()
+				// Overlapping responses may finish in a different order than their creates.
+				if eventState != nil {
+					sess.rememberEffort(conn, payload, eventState.effortUpdate)
+				} else if completedID == responseID {
+					sess.rememberEffort(conn, payload, effortUpdate)
+				}
 				payload = normalizeCodexWebsocketCompletion(payload)
 				if eventState != nil && !eventPrepared.preserveNativeOutput {
 					payload = patchCodexCompletedOutput(payload, eventState.output, eventState.fallback)

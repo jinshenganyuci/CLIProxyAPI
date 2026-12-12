@@ -33,3 +33,30 @@ func TestCodexTerminalHistoryBoundsRecentUniqueResponses(t *testing.T) {
 		t.Fatal("new socket retained old terminal IDs")
 	}
 }
+
+func TestCodexTerminalHistoryEffortLifecycle(t *testing.T) {
+	var h CodexTerminalHistory
+	h.SetEffort("parent", "low")
+	if h.Contains("parent") {
+		t.Fatal("effort alone marked a response terminal")
+	}
+	h.Add("parent")
+	h.SetEffort("parent", "high")
+	h.Add("parent")
+	if got := h.Effort("parent"); got != "high" {
+		t.Fatalf("duplicate terminal lost update: %q", got)
+	}
+	for i := 0; i < CodexTerminalHistoryCapacity; i++ {
+		h.Add(strconv.Itoa(i))
+	}
+	h.SetEffort("parent", "medium")
+	if h.Contains("parent") || h.Effort("parent") != "" {
+		t.Fatal("late update resurrected an evicted response")
+	}
+	h.SetEffort("1", "low")
+	h.Reset()
+	h.Add("1")
+	if h.Effort("1") != "" {
+		t.Fatal("new socket inherited effort from the previous socket")
+	}
+}
