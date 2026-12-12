@@ -36,6 +36,9 @@ func ComputeVertexCompatModelsHash(models []config.VertexCompatModel) string {
 				continue
 			}
 			key := strings.ToLower(name) + "|" + strings.ToLower(alias) + "|" + strings.TrimSpace(model.DisplayName) + "|" + fmt.Sprintf("force-mapping=%t", model.ForceMapping)
+			if model.MaxContextLength > 0 {
+				key += fmt.Sprintf("|max-context-length=%d", model.MaxContextLength)
+			}
 			if model.OpenAPI != nil {
 				key += fmt.Sprintf("|openapi=%t", *model.OpenAPI)
 			}

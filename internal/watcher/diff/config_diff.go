@@ -679,6 +679,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 			if strings.TrimSpace(o.APIKey) != strings.TrimSpace(n.APIKey) {
 				changes = append(changes, fmt.Sprintf("vertex[%d].api-key: updated", i))
 			}
+			if o.StreamFunctionCallArguments != n.StreamFunctionCallArguments {
+				changes = append(changes, fmt.Sprintf("vertex[%d].stream-function-call-arguments: %t -> %t", i, o.StreamFunctionCallArguments, n.StreamFunctionCallArguments))
+			}
 			oldModels := SummarizeVertexModels(o.Models)
 			newModels := SummarizeVertexModels(n.Models)
 			if oldModels.hash != newModels.hash {

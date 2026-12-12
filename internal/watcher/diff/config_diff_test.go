@@ -1043,3 +1043,20 @@ func TestBuildConfigChangeDetails_MetaConnectionPool(t *testing.T) {
 	expectContains(t, changes, `meta.connection-pool.idle-conn-timeout: "90s" -> "120s"`)
 	expectContains(t, changes, "meta.connection-pool.max-idle-conns-per-host: 2 -> 4")
 }
+
+func TestVertexContextLengthAndStreamingChanges(t *testing.T) {
+	models := func(limit int) []config.VertexCompatModel {
+		return []config.VertexCompatModel{{Name: "vertex-test", MaxContextLength: limit}}
+	}
+	for _, limits := range [][2]int{{0, 100000}, {100000, 400000}, {400000, 0}} {
+		before, after := models(limits[0]), models(limits[1])
+		if ComputeVertexCompatModelsHash(before) == ComputeVertexCompatModelsHash(after) {
+			t.Fatalf("routing hash ignored context length change %v", limits)
+		}
+		oldCfg := &config.Config{VertexCompatAPIKey: []config.VertexCompatKey{{Models: before}}}
+		newCfg := &config.Config{VertexCompatAPIKey: []config.VertexCompatKey{{Models: after, StreamFunctionCallArguments: true}}}
+		details := BuildConfigChangeDetails(oldCfg, newCfg)
+		expectContains(t, details, "vertex[0].models: updated (1 -> 1 entries)")
+		expectContains(t, details, "vertex[0].stream-function-call-arguments: false -> true")
+	}
+}

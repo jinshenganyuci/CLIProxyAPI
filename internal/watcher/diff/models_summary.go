@@ -125,6 +125,9 @@ func SummarizeVertexModels(models []config.VertexCompatModel) VertexModelsSummar
 			name = alias
 		}
 		key := name + "|" + strings.TrimSpace(model.DisplayName)
+		if model.MaxContextLength > 0 {
+			key += fmt.Sprintf("|max-context-length=%d", model.MaxContextLength)
+		}
 		if model.OpenAPI != nil {
 			key += fmt.Sprintf("|openapi=%t", *model.OpenAPI)
 		}
