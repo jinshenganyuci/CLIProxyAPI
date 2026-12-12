@@ -78,11 +78,14 @@ func (h *Handler) GetStaticModelDefinitions(c *gin.Context) {
 	fromPluginStatic := false
 	isV8 := c.GetBool(ConfigV8ContextKey)
 	var candidates []*registry.ModelInfo
-	if isV8 && normalizedChannel == "antigravity" {
-		candidates = registry.GetGlobalRegistry().GetModelCandidatesByProvider("antigravity")
+	if isV8 && (normalizedChannel == "antigravity" || !fromStatic || h.hasAuthModelProvider(normalizedChannel)) {
+		candidates = registry.GetGlobalRegistry().GetModelCandidatesByProvider(normalizedChannel)
 	}
-	if !fromStatic && len(candidates) == 0 {
-		models, fromPluginStatic = h.pluginModelDefinitionsByChannel(channel)
+	if !fromStatic {
+		models, fromPluginStatic = h.pluginStaticModelDefinitionsByChannel(channel)
+		if !fromPluginStatic && len(candidates) == 0 {
+			models = sortedAvailableModelsByProvider(channel)
+		}
 	}
 	namespaceV8 := isV8 && (normalizedChannel == "copilot" || normalizedChannel == "devin")
 	// v0 clients of this fork also receive qualified IDs for the built-in Devin catalog.
@@ -147,7 +150,17 @@ func mergeModelDefinitionCandidates(base, candidates []*registry.ModelInfo) []*r
 	return merged
 }
 
-func (h *Handler) pluginModelDefinitionsByChannel(channel string) ([]*registry.ModelInfo, bool) {
+func (h *Handler) hasAuthModelProvider(channel string) bool {
+	var host *pluginhost.Host
+	if h != nil {
+		h.mu.Lock()
+		host = h.pluginHost
+		h.mu.Unlock()
+	}
+	return host != nil && host.HasAuthModelProvider(channel)
+}
+
+func (h *Handler) pluginStaticModelDefinitionsByChannel(channel string) ([]*registry.ModelInfo, bool) {
 	var host *pluginhost.Host
 	if h != nil {
 		h.mu.Lock()
@@ -159,6 +172,10 @@ func (h *Handler) pluginModelDefinitionsByChannel(channel string) ([]*registry.M
 			return models, true
 		}
 	}
+	return nil, false
+}
+
+func sortedAvailableModelsByProvider(channel string) []*registry.ModelInfo {
 	models := registry.GetGlobalRegistry().GetAvailableModelsByProvider(channel)
 	if len(models) > 1 {
 		sort.Slice(models, func(i, j int) bool {
@@ -171,5 +188,5 @@ func (h *Handler) pluginModelDefinitionsByChannel(channel string) ([]*registry.M
 			return models[i].ID < models[j].ID
 		})
 	}
-	return models, false
+	return models
 }

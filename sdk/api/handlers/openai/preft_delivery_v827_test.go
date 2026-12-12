@@ -207,7 +207,7 @@ func (w *v827KeepAliveWriter) FlushError() error {
 }
 
 func TestV827PreFirstTokenDeliveryFailureCancelsBootstrapAndReleasesLease(t *testing.T) {
-	for _, endpoint := range []string{"chat", "completions", "responses", "claude", "gemini", "interactions", "images-routed", "images-compat", "images-responses", "images-nonstream"} {
+	for _, endpoint := range []string{"chat", "completions", "responses", "claude", "gemini", "interactions", "images-routed", "images-compat", "images-responses", "images-gemini", "images-nonstream"} {
 		for _, mode := range []string{"write-error", "short-write", "flush-error"} {
 			t.Run(endpoint+"/"+mode, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
@@ -278,6 +278,10 @@ func TestV827PreFirstTokenDeliveryFailureCancelsBootstrapAndReleasesLease(t *tes
 				case "images-responses":
 					router.POST(path, func(c *gin.Context) {
 						NewOpenAIAPIHandler(base).streamImagesFromResponses(c, []byte(body), "b64_json", "image_generation")
+					})
+				case "images-gemini":
+					router.POST(path, func(c *gin.Context) {
+						NewOpenAIAPIHandler(base).streamGeminiImagesFromResponses(c, []byte(body), model, "b64_json", "image_generation")
 					})
 				case "images-nonstream":
 					router.POST(path, func(c *gin.Context) {

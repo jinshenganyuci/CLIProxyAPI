@@ -62,7 +62,7 @@ func TestMetaHTTPClientRoutePrecedence(t *testing.T) {
 				before[route] = counter.Load()
 			}
 			cfg := &config.Config{SDKConfig: sdkconfig.SDKConfig{ProxyURL: tc.global}}
-			client, errClient := NewMetaHTTPClient(tc.ctx, cfg, &cliproxyauth.Auth{ProxyURL: tc.credential}, 0)
+			client, errClient := NewMetaHTTPClient(tc.ctx, cfg, &cliproxyauth.Auth{ProxyURL: tc.credential}, "", MetaTransportLaneResponses, 0)
 			if errClient != nil {
 				t.Fatal(errClient)
 			}
@@ -109,7 +109,7 @@ func TestMetaHTTPClientExplicitDirectBypassesEnvironmentAndDefaultProxy(t *testi
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", defaultTransport)
 	for _, route := range []string{"direct", "none", " DIRECT ", " NoNe "} {
 		t.Run(strings.TrimSpace(route), func(t *testing.T) {
-			client, errClient := NewMetaHTTPClient(ctx, &config.Config{SDKConfig: sdkconfig.SDKConfig{ProxyURL: proxy.URL}}, &cliproxyauth.Auth{ProxyURL: route}, 0)
+			client, errClient := NewMetaHTTPClient(ctx, &config.Config{SDKConfig: sdkconfig.SDKConfig{ProxyURL: proxy.URL}}, &cliproxyauth.Auth{ProxyURL: route}, "", MetaTransportLaneResponses, 0)
 			if errClient != nil {
 				t.Fatal(errClient)
 			}
@@ -149,7 +149,7 @@ func TestMetaHTTPClientInvalidSelectedRouteNeverFallsThrough(t *testing.T) {
 				} else {
 					cfg.ProxyURL = tc.raw
 				}
-				client, errClient := NewMetaHTTPClient(ctx, cfg, auth, 0)
+				client, errClient := NewMetaHTTPClient(ctx, cfg, auth, "", MetaTransportLaneResponses, 0)
 				if errClient == nil || client != nil {
 					t.Fatalf("invalid selected proxy produced client %v, error %v", client, errClient)
 				}
@@ -174,7 +174,7 @@ func TestMetaHTTPClientUnavailableSelectedProxyNeverFallsThrough(t *testing.T) {
 	transport := metaHTTPProxyTransport(t, fallback.URL)
 	t.Cleanup(transport.CloseIdleConnections)
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", transport)
-	client, errClient := NewMetaHTTPClient(ctx, &config.Config{SDKConfig: sdkconfig.SDKConfig{ProxyURL: fallback.URL}}, &cliproxyauth.Auth{ProxyURL: selectedURL}, 0)
+	client, errClient := NewMetaHTTPClient(ctx, &config.Config{SDKConfig: sdkconfig.SDKConfig{ProxyURL: fallback.URL}}, &cliproxyauth.Auth{ProxyURL: selectedURL}, "", MetaTransportLaneResponses, 0)
 	if errClient != nil {
 		t.Fatal(errClient)
 	}
@@ -202,11 +202,17 @@ func TestMetaHTTPClientReusesSelectedProxyConnectionWithoutInferenceTimeout(t *t
 		_, _ = io.WriteString(w, "proxy")
 	}))
 	t.Cleanup(proxy.Close)
-	first, errFirst := NewMetaHTTPClient(nil, nil, &cliproxyauth.Auth{ProxyURL: " " + proxy.URL + " "}, 0)
+	enabled := true
+	cfg := &config.Config{}
+	cfg.Meta.ConnectionPool.Enabled = &enabled
+	auth := &cliproxyauth.Auth{ID: "meta-reuse", ProxyURL: " " + proxy.URL + " "}
+	first, errFirst := NewMetaHTTPClient(nil, cfg, auth, "LLM|same", MetaTransportLaneResponses, 0)
 	if errFirst != nil {
 		t.Fatal(errFirst)
 	}
-	second, errSecond := NewMetaHTTPClient(nil, &config.Config{SDKConfig: sdkconfig.SDKConfig{ProxyURL: proxy.URL}}, nil, 30*time.Second)
+	cfg.ProxyURL = proxy.URL
+	auth.ProxyURL = ""
+	second, errSecond := NewMetaHTTPClient(nil, cfg, auth, "LLM|same", MetaTransportLaneResponses, 30*time.Second)
 	if errSecond != nil {
 		t.Fatal(errSecond)
 	}

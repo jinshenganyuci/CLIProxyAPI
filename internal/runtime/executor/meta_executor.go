@@ -102,11 +102,16 @@ func (e *MetaExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Auth,
 	if err := e.PrepareRequest(httpReq, enriched); err != nil {
 		return nil, err
 	}
-	httpClient, errClient := helps.NewMetaHTTPClient(ctx, e.cfg, enriched, 0)
+	_, token := metaCreds(enriched)
+	httpClient, errClient := helps.NewMetaHTTPClient(ctx, e.cfg, enriched, token, helps.MetaTransportLaneRelay, 0)
 	if errClient != nil {
 		return nil, errClient
 	}
-	return httpClient.Do(httpReq)
+	resp, errDo := httpClient.Do(httpReq)
+	if errDo == nil && resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+		helps.CloseMetaAuthIdleTransports(enriched, token)
+	}
+	return resp, errDo
 }
 
 // Refresh mints an API key from a DCA token if needed.

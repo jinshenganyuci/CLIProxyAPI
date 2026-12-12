@@ -113,3 +113,47 @@ func TestUpgrade875GeminiImagesDoNotRetargetSignatures(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiResponsesAdditionalImagePreservesSignatureAndPrimaryOrder(t *testing.T) {
+	const model = "gemini-nano-banana-3"
+	raw := []byte(`{
+		"candidates":[
+			{"index":0,"content":{"role":"model","parts":[{"text":"caption"}]},"finishReason":"STOP"},
+			{"index":1,"content":{"role":"model","parts":[
+				{"thought":true,"inlineData":{"mimeType":"image/png","data":"ZHJhZnQ="},"thoughtSignature":"draft"},
+				{"inline_data":{"mime_type":"image/svg+xml","data":"PHN2Zy8+"},"thought_signature":"` + testResponsesGeminiThoughtSignature + `"}
+			]},"finishReason":"STOP"}
+		],
+		"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":2,"totalTokenCount":3}
+	}`)
+	check := func(t *testing.T, output ojson.Result) {
+		t.Helper()
+		items := output.Array()
+		if len(items) != 3 || items[0].Get("content.0.text").String() != "caption" ||
+			items[1].Get("type").String() != "reasoning" || items[2].Get("type").String() != "image_generation_call" ||
+			items[2].Get("output_format").String() != "svg" || items[2].Get("result").String() != "PHN2Zy8+" {
+			t.Fatalf("want the primary message followed by a signed SVG, got %s", output.Raw)
+		}
+		sig, direction, target, marked, ok := decodeGeminiResponsesCarrier(items[1].Get("encrypted_content").String())
+		if !ok || !marked || sig != testResponsesGeminiThoughtSignature || direction != geminiResponsesCarrierNext || target != geminiResponsesCarrierAny {
+			t.Fatalf("image signature escaped its candidate: %s", output.Raw)
+		}
+	}
+	t.Run("nonstream", func(t *testing.T) {
+		response := ConvertGeminiResponseToOpenAIResponsesNonStream(t.Context(), model, nil, nil, raw, nil)
+		check(t, ojson.GetBytesNoCopy(response, "output"))
+	})
+	t.Run("stream", func(t *testing.T) {
+		var param any
+		events := ConvertGeminiResponseToOpenAIResponses(t.Context(), model, nil, nil, append([]byte("data: "), raw...), &param)
+		events = append(events, ConvertGeminiResponseToOpenAIResponses(t.Context(), model, nil, nil, []byte("[DONE]"), &param)...)
+		for _, event := range events {
+			name, data := parseSSEEvent(t, event)
+			if name == "response.completed" {
+				check(t, data.Get("response.output"))
+				return
+			}
+		}
+		t.Fatal("missing completed output")
+	})
+}
