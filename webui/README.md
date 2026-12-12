@@ -3,11 +3,18 @@
 The image serves `static/management.html` at `/management.html`. It is built from:
 
 - repository: `router-for-me/Cli-Proxy-API-Management-Center`
-- tag: `v1.29.5`
-- commit: `d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d`
-- patch: `management-center-v1.29.5-credential-identity.patch`
+- tag: `v1.29.6`
+- commit: `34951f816c2f55b736616b24c2e8e5e14c7af3d4`
+- patch: `management-center-v1.29.6-credential-identity.patch`
 
-Management Center v1.29.5 exposes model catalog sources, upstream TLS handshake
+Management Center v1.29.6 adds Google (SIWG) sign-in and per-model quota queries.
+The login dialog checks the client ID, secret and version before requesting an
+authorization URL. If any setting is missing, it links to the first missing field.
+Closing the prompt allows a fresh check on the next attempt. The dialog supports
+inherited, custom and direct connections. Updated log filters retain full request
+UUIDs in bracketed prefixes and pipe-delimited fields.
+
+The visual editor exposes model catalog sources, upstream TLS handshake
 timeouts, inbound body limits, first-content SSE heartbeats, and session-affinity
 rebind conditions. It includes the updated auth-file recovery, SIWC status and
 Codex quota credit controls. The bundled patch retains server-persisted API key
@@ -385,9 +392,9 @@ Rebuild the asset from a clean checkout:
 
 ```sh
 git clone https://github.com/router-for-me/Cli-Proxy-API-Management-Center.git management-center
-git -C management-center checkout --detach d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d
-git -C management-center apply ../webui/management-center-v1.29.5-credential-identity.patch
-docker run --rm -e VERSION=v1.29.5 \
+git -C management-center checkout --detach 34951f816c2f55b736616b24c2e8e5e14c7af3d4
+git -C management-center apply ../webui/management-center-v1.29.6-credential-identity.patch
+docker run --rm -e VERSION=v1.29.6 \
   -v "$PWD/management-center:/app" -w /app oven/bun:1.4.3 \
   sh -c 'bun install --frozen-lockfile && bun run verify'
 install -m 0644 management-center/dist/index.html static/management.html
@@ -397,7 +404,7 @@ sha256sum static/management.html
 Expected SHA-256 for this source snapshot:
 
 ```text
-5af5e572b1805a78193c3497d9641f34152523a7813d4db157a2e9ecae351d58
+b0ee750fd14218c17a0592fab864c88906b9dff823e0f91e522067a2f6bb2244
 ```
 
 The Docker image sets `MANAGEMENT_STATIC_IMMUTABLE=true` so the upstream panel
