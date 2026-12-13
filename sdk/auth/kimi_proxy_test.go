@@ -18,3 +18,17 @@ func TestKimiAuthenticatorsRejectInvalidSelectedProxyBeforeLogin(t *testing.T) {
 		}
 	}
 }
+
+func TestKimiDeviceLoginRetainsInitialProxy(t *testing.T) {
+	for _, domain := range []string{"kimi.com", "kimi.ai"} {
+		for _, route := range []string{"direct", "socks5h://127.0.0.1:19001"} {
+			cfg := &config.Config{}
+			cfg.ProxyURL = route
+			svc := NewKimiLogin(cfg, domain)
+			cfg.ProxyURL = "http://127.0.0.1:19002"
+			if svc.DeviceFlowProxyURL() != route {
+				t.Fatalf("%s device login lost its initial route", domain)
+			}
+		}
+	}
+}

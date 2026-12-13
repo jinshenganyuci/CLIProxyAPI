@@ -242,6 +242,11 @@ func NewKimiAuthWithDomain(cfg *config.Config, domain string) *KimiAuth {
 	}
 }
 
+// DeviceFlowProxyURL returns the route selected when this login began.
+func (k *KimiAuth) DeviceFlowProxyURL() string {
+	return k.deviceClient.proxyURL
+}
+
 // StartDeviceFlow initiates the device flow authentication.
 func (k *KimiAuth) StartDeviceFlow(ctx context.Context) (*DeviceCodeResponse, error) {
 	return k.deviceClient.RequestDeviceCode(ctx)

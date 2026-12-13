@@ -72,7 +72,6 @@ func (a KimiAuthenticator) Login(ctx context.Context, cfg *config.Config, opts *
 
 	if isAI {
 		displayName = "Kimi.ai"
-
 	}
 
 	proxyURL := cfg.ProxyURL
@@ -156,6 +155,7 @@ func (a KimiAuthenticator) CompleteDeviceLogin(ctx context.Context, authSvc *Kim
 	}
 
 	// Create the token storage
+	proxyURL := authSvc.DeviceFlowProxyURL()
 	tokenStorage := authSvc.CreateTokenStorage(authBundle)
 	if isAI {
 		tokenStorage.Type = providerKey
