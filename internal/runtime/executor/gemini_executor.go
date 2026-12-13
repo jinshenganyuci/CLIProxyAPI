@@ -470,6 +470,18 @@ func (e *GeminiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			return false
 		}
 		helps.InitializeApplyPatchStream(ctx, to, responseFormat, req.Model, helps.ApplyPatchOriginalRequest(req, opts), body, &param)
+		// A client can cancel immediately after reading a Claude error event.
+		// Let the conductor account for it before delivery while retaining
+		// the terminal Err for the transport and any trailing usage.
+		translatedChunk := func(line []byte) cliproxyexecutor.StreamChunk {
+			chunk := cliproxyexecutor.StreamChunk{Payload: line}
+			if streamErr != nil {
+				if _, isError := helps.TranslatedClaudeStreamErrorPayload(responseFormat, [][]byte{line}); isError {
+					chunk.ObservedError = streamErr
+				}
+			}
+			return chunk
+		}
 		emitTranslatedPayload := func(payload []byte) bool {
 			lines := helps.TranslateStreamWithClaudeInputTokens(ctx, to, responseFormat, req.Model, helps.ApplyPatchOriginalRequest(req, opts), body, bytes.Clone(payload), &param, claudeInputTokens)
 			helps.RecordApplyPatchStreamFailure(ctx, param, reporter, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}, &streamUsage)
@@ -481,7 +493,7 @@ func (e *GeminiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			}
 			for i := range lines {
 				select {
-				case out <- cliproxyexecutor.StreamChunk{Payload: lines[i]}:
+				case out <- translatedChunk(lines[i]):
 					if len(lines[i]) > 0 {
 						zeroOutputGuard.MarkEmitted()
 					}
@@ -707,7 +719,7 @@ func (e *GeminiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		commitReplay()
 		for i := range lines {
 			select {
-			case out <- cliproxyexecutor.StreamChunk{Payload: lines[i]}:
+			case out <- translatedChunk(lines[i]):
 				if helps.IsGeminiTerminalStreamChunk(lines[i]) {
 					terminalDelivered = true
 				}

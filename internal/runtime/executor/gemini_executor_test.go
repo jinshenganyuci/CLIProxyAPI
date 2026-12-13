@@ -1716,6 +1716,9 @@ func TestGeminiExecutorClaudeMalformedFunctionCallCancelAfterErrorPreservesUsage
 	for chunk := range streamRes.Chunks {
 		if strings.Contains(string(chunk.Payload), "event: error\n") {
 			sawErrorEvent = true
+			if len(resultHook.results) != 1 {
+				t.Error("conductor did not record the upstream failure before delivering the error event")
+			}
 			cancel()
 		}
 	}
