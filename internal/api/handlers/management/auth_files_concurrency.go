@@ -19,31 +19,43 @@ type authFileConcurrencyPatch struct {
 	Value *int
 }
 
-func decodeAuthFileConcurrencyPatch(fields map[string]json.RawMessage) (authFileConcurrencyPatch, error) {
-	for field := range fields {
-		root := rootAuthFileField(field)
+// takeAuthFileConcurrencyPatch removes the local admission fields before SDK validation.
+func takeAuthFileConcurrencyPatch(fields map[string]json.RawMessage) (authFileConcurrencyPatch, error) {
+	limits := make(map[string]json.RawMessage)
+	for field, raw := range fields {
+		key, _, nested := strings.Cut(field, ".")
+		key = strings.TrimSpace(key)
+		root := coreauth.CanonicalCredentialMetadataKey(key)
 		if root == "concurrency_in_flight" || root == "concurrency_managed" {
 			return authFileConcurrencyPatch{}, fmt.Errorf("%s is read-only", root)
 		}
-		if root == credentialconcurrency.Field && field != root {
+		if root != credentialconcurrency.Field {
+			continue
+		}
+		if nested {
 			return authFileConcurrencyPatch{}, fmt.Errorf("concurrency_limit does not support nested fields")
 		}
+		if _, duplicate := limits[key]; duplicate {
+			return authFileConcurrencyPatch{}, fmt.Errorf("duplicate auth file field %q", key)
+		}
+		limits[key] = raw
+		delete(fields, field)
 	}
-	raw, found := fields[credentialconcurrency.Field]
+	raw, found := limits[credentialconcurrency.Field]
+	if !found {
+		raw, found = limits["concurrency-limit"]
+	}
 	if !found {
 		return authFileConcurrencyPatch{}, nil
 	}
-	value, errDecode := decodeAuthFileFieldValue(raw)
-	if errDecode != nil {
+	var value *int64
+	if errDecode := json.Unmarshal(raw, &value); errDecode != nil {
 		return authFileConcurrencyPatch{}, fmt.Errorf("concurrency_limit must be an integer or null")
 	}
 	if value == nil {
 		return authFileConcurrencyPatch{Set: true}, nil
 	}
-	if _, okNumber := value.(json.Number); !okNumber {
-		return authFileConcurrencyPatch{}, fmt.Errorf("concurrency_limit must be an integer or null")
-	}
-	limit, errParse := credentialconcurrency.ParseValue(value)
+	limit, errParse := credentialconcurrency.ParseValue(*value)
 	if errParse != nil {
 		return authFileConcurrencyPatch{}, errParse
 	}
@@ -57,6 +69,7 @@ func applyAuthFileConcurrencyPatch(auth *coreauth.Auth, limit *int) {
 	if auth.Attributes == nil {
 		auth.Attributes = make(map[string]string)
 	}
+	coreauth.NormalizeCredentialMetadata(auth.Metadata)
 	if limit == nil {
 		delete(auth.Metadata, credentialconcurrency.Field)
 		delete(auth.Attributes, credentialconcurrency.Field)

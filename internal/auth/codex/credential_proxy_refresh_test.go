@@ -156,6 +156,18 @@ func TestRefreshTokensDifferentProxyRecoversCompletedGrantWithoutEgress(t *testi
 	}
 }
 
+// Release the owner only once the second caller has joined the in-flight
+// refresh and is evaluating its cancellation channel.
+type proxyRefreshWaitContext struct {
+	context.Context
+	onWait func()
+}
+
+func (c proxyRefreshWaitContext) Done() <-chan struct{} {
+	c.onWait()
+	return c.Context.Done()
+}
+
 func TestRefreshTokensStillDeduplicatesMatchingProxyRoutes(t *testing.T) {
 	for _, test := range []struct {
 		name, selectedA, selectedB, globalB string
@@ -165,13 +177,15 @@ func TestRefreshTokensStillDeduplicatesMatchingProxyRoutes(t *testing.T) {
 		{name: "direct_alias", selectedA: "direct", selectedB: "none"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cfg := &config.Config{}
+			cfg := &config.Config{AuthDir: t.TempDir()}
 			cfg.ProxyURL = test.globalB
-			authA := NewCodexAuthWithProxyURL(nil, test.selectedA)
+			authA := NewCodexAuthWithProxyURL(cfg, test.selectedA)
 			authB := NewCodexAuthWithProxyURL(cfg, test.selectedB)
 			started := make(chan struct{})
 			release := make(chan struct{})
-			var startOnce, releaseOnce sync.Once
+			var startOnce sync.Once
+			releaseOwner := sync.OnceFunc(func() { close(release) })
+			defer releaseOwner()
 			var calls atomic.Int32
 			transport := roundTripFunc(func(request *http.Request) (*http.Response, error) {
 				calls.Add(1)
@@ -186,19 +200,19 @@ func TestRefreshTokensStillDeduplicatesMatchingProxyRoutes(t *testing.T) {
 				_, errRefresh := authA.RefreshTokens(context.Background(), t.Name())
 				firstDone <- errRefresh
 			}()
-			<-started
-			// DoChan registers the second waiter synchronously, avoiding sleeps or
-			// scheduler assumptions while exercising the same production key.
-			second := codexRefreshGroup.DoChan(authB.refreshSingleflightKey(t.Name()), func() (any, error) {
-				return authB.refreshTokensSingleFlight(context.Background(), t.Name())
-			})
-			releaseOnce.Do(func() { close(release) })
+			select {
+			case <-started:
+			case errRefresh := <-firstDone:
+				t.Fatalf("first refresh returned before reaching the transport: %v", errRefresh)
+			}
+			ctx := proxyRefreshWaitContext{Context: t.Context(), onWait: releaseOwner}
+			result, errSecond := authB.RefreshTokens(ctx, t.Name())
+			releaseOwner()
 			if errRefresh := <-firstDone; errRefresh != nil {
 				t.Fatal(errRefresh)
 			}
-			result := <-second
-			if result.Err != nil || !result.Shared || calls.Load() != 1 {
-				t.Fatalf("same route refresh: shared=%t calls=%d error=%v", result.Shared, calls.Load(), result.Err)
+			if errSecond != nil || result == nil || result.AccessToken != "shared-access" || calls.Load() != 1 {
+				t.Fatalf("same route refresh failed: calls=%d error=%v", calls.Load(), errSecond)
 			}
 		})
 	}

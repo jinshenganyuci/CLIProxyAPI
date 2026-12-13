@@ -104,6 +104,23 @@ func (a MetaAuthenticator) Login(ctx context.Context, cfg *config.Config, opts *
 		fmt.Printf("(This will timeout in %d seconds if not authorized)\n", deviceCode.ExpiresIn)
 	}
 
+	record, err := completeMetaDeviceLogin(ctx, authSvc, deviceCode)
+	if err != nil {
+		return nil, err
+	}
+	if errBind := metaauth.BindOAuthProxy(record, proxyURL, explicitProxy, ctx.Err); errBind != nil {
+		return nil, errBind
+	}
+	fmt.Println("Meta authentication successful")
+	return record, nil
+}
+
+// CompleteMetaDeviceLogin finishes an already registered Meta device authorization.
+func CompleteMetaDeviceLogin(ctx context.Context, authSvc *MetaLogin, deviceCode *MetaDeviceCode) (*coreauth.Auth, error) {
+	return completeMetaDeviceLogin(ctx, authSvc, deviceCode)
+}
+
+func completeMetaDeviceLogin(ctx context.Context, authSvc metaOAuthService, deviceCode *MetaDeviceCode) (*coreauth.Auth, error) {
 	bundle, errWait := authSvc.WaitForAuthorization(ctx, deviceCode)
 	if errWait != nil {
 		return nil, fmt.Errorf("meta: %w", errWait)
@@ -124,9 +141,5 @@ func (a MetaAuthenticator) Login(ctx context.Context, cfg *config.Config, opts *
 		record.Metadata["is_subs_active"] = bundle.MintedKey.IsSubsActive
 		record.Metadata["has_payment_method"] = bundle.MintedKey.HasPaymentMethod
 	}
-	if errBind := metaauth.BindOAuthProxy(record, proxyURL, explicitProxy, ctx.Err); errBind != nil {
-		return nil, errBind
-	}
-	fmt.Println("Meta authentication successful")
 	return record, nil
 }

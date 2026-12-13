@@ -29,6 +29,27 @@ func newV856ImageAuth(t *testing.T, id string, outer bool) *Auth {
 	return a
 }
 
+func TestCodexSessionBindingUsesRequestCredentialPartition(t *testing.T) {
+	now := time.Now()
+	auth := newV856ImageAuth(t, t.Name(), false)
+	native := http.Header{"User-Agent": {"codex_cli_rs/1.0.0"}}
+	decision := func(headers http.Header) SessionBindingDecision {
+		host := SessionCredentialAvailability{ExpiresAt: auth.SessionTokenExpiry().ForRequest(t.Context(), headers)}
+		return SessionBindingForRequest(t.Context(), auth, "gpt-5.4", now, host, headers)
+	}
+	if decision(native) != SessionAllowRebind {
+		t.Fatal("native client stayed bound to a SIWC-only credential")
+	}
+	if decision(nil) != SessionKeepBinding {
+		t.Fatal("business request lost its healthy SIWC binding")
+	}
+	auth.Metadata["access_token"] = "synthetic-outer"
+	auth.Metadata["expired"] = now.Add(time.Hour).Format(time.RFC3339)
+	if decision(native) != SessionKeepBinding {
+		t.Fatal("native client lost its healthy outer binding")
+	}
+}
+
 func TestV856ImageSelectionPreservesNativeTrackAndBusinessSIWC(t *testing.T) {
 	for _, mode := range []string{"execute", "count", "stream"} {
 		t.Run(mode, func(t *testing.T) {

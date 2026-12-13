@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MoeForge/moego/json"
@@ -19,7 +20,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
-	"golang.org/x/sync/singleflight"
 )
 
 // OAuth configuration constants for OpenAI Codex
@@ -41,7 +41,13 @@ type CodexAuth struct {
 	refreshJournal    RefreshJournal
 }
 
-var codexRefreshGroup singleflight.Group
+var codexRefreshGroup sync.Map // route and grant digest -> *outerRefreshCall
+
+type outerRefreshCall struct {
+	done   chan struct{}
+	tokens *CodexTokenData
+	err    error
+}
 
 // NewCodexAuth creates a new CodexAuth service instance.
 // It initializes an HTTP client with proxy settings from the provided configuration.
@@ -221,24 +227,31 @@ func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*Co
 		ctx = context.Background()
 	}
 
-	result, err, _ := codexRefreshGroup.Do(o.refreshSingleflightKey(refreshToken), func() (interface{}, error) {
-		refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
-		defer cancelRefresh()
-		if errReadiness := codexRefreshReadiness(refreshCtx, "Codex"); errReadiness != nil {
-			return nil, errReadiness
+	call := &outerRefreshCall{done: make(chan struct{})}
+	key := o.refreshSingleflightKey(refreshToken)
+	active, joined := codexRefreshGroup.LoadOrStore(key, call)
+	if joined {
+		other := active.(*outerRefreshCall)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-other.done:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return other.tokens, other.err
 		}
-		return journalRefresh(refreshCtx, o.journal(ctx), ClientID, refreshToken, func() (*CodexTokenData, error) {
+	}
+	defer func() { close(call.done); codexRefreshGroup.Delete(key) }()
+	refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
+	defer cancelRefresh()
+	call.err = codexRefreshReadiness(refreshCtx, "Codex")
+	if call.err == nil {
+		call.tokens, call.err = journalRefresh(refreshCtx, o.journal(ctx), ClientID, refreshToken, func() (*CodexTokenData, error) {
 			return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
 		}, decodeRefreshReceipt)
-	})
-	if err != nil {
-		return nil, err
 	}
-	tokenData, ok := result.(*CodexTokenData)
-	if !ok || tokenData == nil {
-		return nil, fmt.Errorf("token refresh failed: invalid single-flight result")
-	}
-	return tokenData, nil
+	return call.tokens, call.err
 }
 
 func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken string) (*CodexTokenData, error) {
@@ -443,15 +456,19 @@ func (o *CodexAuth) UpdateTokenStorage(storage *CodexTokenStorage, tokenData *Co
 	storage.PlanType = planType
 	// This API explicitly applies a refresh, unlike an ordinary stale snapshot
 	// save. Preserve the original baseline until its pending patch is persisted.
-	patch := CredentialRefreshPatch{}
-	if storage.RefreshPatch != nil {
-		patch = *storage.RefreshPatch
+	patch := NewCredentialRefreshPatch(before, tokenStorageCredentialFields(storage), true, false)
+	if prev := storage.RefreshPatch; prev.Pending() {
+		// A new rotation needs its own acknowledgement. Reuse the immutable
+		// baselines and any pending SIWC result without copying the atomic flag.
+		if prev.outerBefore != nil {
+			patch.outerBefore = prev.outerBefore
+			patch.outerDiskBefore = prev.outerDiskBefore
+			patch.baselineOuterRefresh = prev.baselineOuterRefresh
+		}
+		patch.siwcBefore, patch.siwcDiskBefore, patch.siwcAfter = prev.siwcBefore, prev.siwcDiskBefore, prev.siwcAfter
+		patch.baselineSIWCRefresh, patch.siwcErr = prev.baselineSIWCRefresh, prev.siwcErr
 	}
-	if patch.outerBefore == nil {
-		patch.outerBefore = before
-	}
-	patch.outerAfter = tokenStorageCredentialFields(storage)
-	storage.RefreshPatch = &patch
+	storage.RefreshPatch = patch
 }
 
 func tokenStorageCredentialFields(storage *CodexTokenStorage) map[string]any {
@@ -462,3 +479,6 @@ func tokenStorageCredentialFields(storage *CodexTokenStorage) map[string]any {
 		"expired": storage.Expire, "plan_type": storage.PlanType,
 	}
 }
+
+// SetHTTPClient supplies the host credential transport for grant exchanges.
+func (o *CodexAuth) SetHTTPClient(client *http.Client) { o.httpClient = client }

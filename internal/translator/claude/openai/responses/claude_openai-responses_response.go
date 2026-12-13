@@ -910,13 +910,22 @@ func (st *claudeToResponsesState) finalizeAssistantMessageWithStatus(status stri
 	return out
 }
 
-func newClaudeToResponsesState(requestJSON []byte, toolSearch bool) *claudeToResponsesState {
-	return newClaudeToResponsesStateFromRoot(ojson.ParseBytes(requestJSON), toolSearch)
+func newClaudeToResponsesState(requestJSON []byte, toolSearch, inlineAdditionalTools bool) *claudeToResponsesState {
+	return newClaudeToResponsesStateFromRoot(ojson.ParseBytes(requestJSON), toolSearch, inlineAdditionalTools)
 }
 
-func newClaudeToResponsesStateFromRoot(root ojson.Result, toolSearch bool) *claudeToResponsesState {
-	winners := responsesToolWinners(root, toolSearch)
-	toolNames := buildClaudeToolNamesWithWinners(root, winners, toolSearch)
+func newClaudeToResponsesStateFromRoot(root ojson.Result, toolSearch, inlineAdditionalTools bool) *claudeToResponsesState {
+	var winners map[string]responsesToolDescriptor
+	var toolNames claudeToolNames
+	if inlineAdditionalTools {
+		descriptors := responsesToolDescriptors(root, toolSearch)
+		firstConversationIdx := responsesFirstConversationItemIndex(root)
+		winners = responsesActiveToolWinnersForRequest(root, descriptors, firstConversationIdx)
+		toolNames = buildClaudeToolNames(root, toolSearch)
+	} else {
+		winners = responsesToolWinners(root, toolSearch)
+		toolNames = buildClaudeToolNamesWithWinners(root, winners, toolSearch)
+	}
 	// These maps outlive parsing only in the response state. Detach their
 	// retained declarations and identities without copying input history or
 	// adding allocations to the request translation helpers.
@@ -963,7 +972,7 @@ func newClaudeToResponsesStateFromRoot(root ojson.Result, toolSearch bool) *clau
 // ConvertClaudeResponseToOpenAIResponses converts Claude SSE to OpenAI Responses SSE events.
 func ConvertClaudeResponseToOpenAIResponses(ctx context.Context, modelName string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, param *any) [][]byte {
 	if *param == nil {
-		*param = newClaudeToResponsesState(pickRequestJSON(originalRequestRawJSON, requestRawJSON), ClientToolSearchEnabledFor(ctx))
+		*param = newClaudeToResponsesState(pickRequestJSON(originalRequestRawJSON, requestRawJSON), ClientToolSearchEnabledFor(ctx), inlineAdditionalToolsFor(ctx))
 	}
 	st := (*param).(*claudeToResponsesState)
 	if st.ToolInputError() != nil || st.CompletedEmitted {
@@ -1688,7 +1697,7 @@ func ConvertClaudeResponseToOpenAIResponsesNonStream(ctx context.Context, modelN
 	}
 
 	reqBytes := pickRequestJSON(originalRequestRawJSON, requestRawJSON)
-	st := newClaudeToResponsesState(reqBytes, ClientToolSearchEnabledFor(ctx))
+	st := newClaudeToResponsesState(reqBytes, ClientToolSearchEnabledFor(ctx), inlineAdditionalToolsFor(ctx))
 	if param != nil {
 		*param = st
 	}

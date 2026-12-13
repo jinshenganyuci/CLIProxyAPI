@@ -88,6 +88,31 @@ func TestAuthFileConcurrencyPatchPersistsAndRestoresDefault(t *testing.T) {
 	}
 }
 
+func TestAuthFileConcurrencyPatchWithSDKFields(t *testing.T) {
+	h, manager, record := newConcurrencyManagementFixture(t)
+	body := `{"name":"a.json","concurrency-limit":7,"concurrency_limit":3,"request-retry":2,"proxy-url":"direct","custom.detail":"keep"}`
+	recorder := concurrencyManagementRequest(h, http.MethodPatch, "/auth-files/fields", body)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	current, ok := manager.GetByID(record.ID)
+	if !ok || coreauth.EffectiveConcurrencyLimit(current) != 3 || current.ProxyURL != "direct" {
+		t.Fatal("canonical concurrency setting or proxy did not reach the active credential")
+	}
+	data, errRead := os.ReadFile(filepath.Join(h.cfg.AuthDir, record.FileName))
+	if errRead != nil {
+		t.Fatal(errRead)
+	}
+	var metadata map[string]any
+	if errDecode := json.Unmarshal(data, &metadata); errDecode != nil {
+		t.Fatal(errDecode)
+	}
+	custom, _ := metadata["custom"].(map[string]any)
+	if metadata["concurrency_limit"] != float64(3) || metadata["concurrency-limit"] != nil || metadata["request_retry"] != float64(2) || metadata["proxy_url"] != "direct" || custom["detail"] != "keep" {
+		t.Fatal("combined field patch failed to persist canonical settings and custom metadata")
+	}
+}
+
 func TestAuthFileConcurrencyPatchRejectsInvalidWithoutMutation(t *testing.T) {
 	h, manager, record := newConcurrencyManagementFixture(t)
 	before, errRead := os.ReadFile(filepath.Join(h.cfg.AuthDir, "a.json"))
@@ -100,6 +125,9 @@ func TestAuthFileConcurrencyPatchRejectsInvalidWithoutMutation(t *testing.T) {
 		`"concurrency_limit":true`, `"concurrency_limit":[]`, `"concurrency_limit":{}`,
 		`"concurrency_limit.nested":3`, `"concurrency_limit . nested":3`,
 		`"concurrency_in_flight":0`, `"concurrency_managed":false`,
+		`"concurrency-limit.nested":3`, `"concurrency_limit":3," concurrency_limit ":4`,
+		`"concurrency-limit":3,"model_aliases":[{"name":"a","alias":"b","fork":1}]`,
+		`"concurrency_limit":3,"extra":{},"extra.nested":true`,
 	} {
 		t.Run(fragment, func(t *testing.T) {
 			recorder := concurrencyManagementRequest(h, http.MethodPatch, "/auth-files/fields", `{"name":"a.json","note":"must-not-save",`+fragment+`}`)

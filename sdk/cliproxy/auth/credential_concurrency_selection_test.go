@@ -41,6 +41,17 @@ func newSpecialConcurrencyManager(t *testing.T) (*Manager, *Auth, *Auth) {
 	return manager, register("special-a"), register("special-b")
 }
 
+func TestSpecialCredentialConcurrencyRejectsMissingOrUnknownPolicy(t *testing.T) {
+	manager, _, _ := newSpecialConcurrencyManager(t)
+	for _, policy := range []string{"", "  ", "unknown_policy"} {
+		selected, release, err := manager.SelectAuthWithCredentialPolicyAndConcurrency(context.Background(), "codex", "", policy, cliproxyexecutor.Options{})
+		var authErr *Error
+		if selected != nil || release != nil || !errors.As(err, &authErr) || authErr.Code != "invalid_credential_policy" || authErr.HTTPStatus != http.StatusBadRequest {
+			t.Fatalf("policy %q returned credential %v and error %v, want invalid_credential_policy", policy, selected, err)
+		}
+	}
+}
+
 func TestSpecialCredentialConcurrencySelectionFallbackAndControl(t *testing.T) {
 	for name, selectAuth := range specialConcurrencySelectors() {
 		t.Run(name, func(t *testing.T) {

@@ -69,13 +69,10 @@ func (a KimiAuthenticator) Login(ctx context.Context, cfg *config.Config, opts *
 	}
 	isAI := kimi.IsKimiAIDomain(domain)
 	displayName := "Kimi"
-	providerKey := a.Provider()
-	filePrefix := "kimi"
-	baseURL := kimi.KimiAPIBaseURL
+
 	if isAI {
 		displayName = "Kimi.ai"
-		filePrefix = "kimi-ai"
-		baseURL = kimi.KimiAIAPIBaseURL
+
 	}
 
 	proxyURL := cfg.ProxyURL
@@ -128,6 +125,31 @@ func (a KimiAuthenticator) Login(ctx context.Context, cfg *config.Config, opts *
 	}
 
 	// Wait for user authorization
+	record, err := a.CompleteDeviceLogin(ctx, authSvc, deviceCode)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Printf("\n%s authentication successful!\n", displayName)
+	return record, nil
+}
+
+// CompleteDeviceLogin finishes an already registered Kimi device authorization.
+func (a KimiAuthenticator) CompleteDeviceLogin(ctx context.Context, authSvc *KimiLogin, deviceCode *KimiDeviceCode) (*coreauth.Auth, error) {
+	domain := a.domain
+	if domain == "" {
+		domain = kimi.KimiDefaultDomain
+	}
+	isAI := kimi.IsKimiAIDomain(domain)
+	displayName := "Kimi"
+	providerKey := a.Provider()
+	filePrefix := "kimi"
+	baseURL := kimi.KimiAPIBaseURL
+	if isAI {
+		displayName = "Kimi.ai"
+		filePrefix = "kimi-ai"
+		baseURL = kimi.KimiAIAPIBaseURL
+	}
+
 	authBundle, err := authSvc.WaitForAuthorization(ctx, deviceCode)
 	if err != nil {
 		return nil, fmt.Errorf("kimi: %w", err)
@@ -163,8 +185,6 @@ func (a KimiAuthenticator) Login(ctx context.Context, cfg *config.Config, opts *
 	// Generate a unique filename
 	fileName := fmt.Sprintf("%s-%d.json", filePrefix, time.Now().UnixMilli())
 
-	fmt.Printf("\n%s authentication successful!\n", displayName)
-
 	return &coreauth.Auth{
 		ID:       fileName,
 		Provider: providerKey,
@@ -178,4 +198,8 @@ func (a KimiAuthenticator) Login(ctx context.Context, cfg *config.Config, opts *
 			"domain":   domain,
 		},
 	}, nil
+}
+
+func CompleteKimiDeviceLogin(ctx context.Context, svc *KimiLogin, code *KimiDeviceCode, provider, domain string) (*coreauth.Auth, error) {
+	return (KimiAuthenticator{provider: provider, domain: domain}).CompleteDeviceLogin(ctx, svc, code)
 }

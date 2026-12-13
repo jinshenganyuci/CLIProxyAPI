@@ -23,8 +23,8 @@ func (m *Manager) SelectAuthByKindWithConcurrency(ctx context.Context, provider,
 
 // SelectAuthWithCredentialPolicyAndConcurrency reserves a local credential allowed by a fixed policy.
 func (m *Manager) SelectAuthWithCredentialPolicyAndConcurrency(ctx context.Context, provider, model, policy string, opts cliproxyexecutor.Options) (*Auth, func(), error) {
-	policy = normalizeCredentialPolicy(policy)
-	if policy == "" {
+	policy, valid := NormalizeCredentialPolicy(policy)
+	if !valid || policy == "" {
 		return nil, nil, &Error{Code: "invalid_credential_policy", Message: "credential policy is invalid", HTTPStatus: http.StatusBadRequest}
 	}
 	if ctx == nil {

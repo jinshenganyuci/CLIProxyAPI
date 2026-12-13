@@ -902,7 +902,8 @@ upstream:
 #           #   enabled: false                # opt this key out while the group stays pooled
 #           disable-codex-cloaking: false # optional: true disables cloaking; OAuth provider settings do not apply here
 #           alpha-search: false # optional: allow this key to serve /v1/alpha/search via base-url + /alpha/search
-#           websockets: false # optional: use the Codex upstream WebSocket transport
+#           websockets: false # optional: use the Codex upstream WebSocket transport for downstream WebSocket requests
+#           http-to-websockets: false # optional: convert downstream HTTP requests to the Codex upstream WebSocket transport
 #
 #   # Claude API keys
 #
@@ -1333,6 +1334,8 @@ oauth:
     #   oauth-include-create-api-key: true
 
     # Codex provider behavior.
+    # Per-account transport flags belong in the OAuth JSON file, not in this section:
+    # "websockets": true for downstream WebSockets, "http_to_websockets": true for HTTP.
     codex:
       # Legacy compatibility retained by this fork after its upstream removal.
       # Remaps identity with fill-first or session affinity; mutually exclusive with credential-identity.

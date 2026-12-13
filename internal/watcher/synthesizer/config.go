@@ -11,6 +11,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/diff"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/credentials"
 )
 
 // ConfigSynthesizer generates Auth entries from configuration API keys.
@@ -26,22 +27,7 @@ func NewConfigSynthesizer() *ConfigSynthesizer {
 // the SDK representation carried on the auth record. Values are copied so the auth
 // snapshot never aliases a live config field.
 func authProxyConnectionPool(pool *config.ProxyConnectionPoolConfig) *coreauth.ProxyConnectionPoolOverride {
-	if pool == nil {
-		return nil
-	}
-	out := &coreauth.ProxyConnectionPoolOverride{IdleConnTimeout: pool.IdleConnTimeout}
-	if pool.Enabled != nil {
-		enabled := *pool.Enabled
-		out.Enabled = &enabled
-	}
-	if pool.MaxIdleConnsPerHost != nil {
-		maxIdle := *pool.MaxIdleConnsPerHost
-		out.MaxIdleConnsPerHost = &maxIdle
-	}
-	// A block without fields is still the opt-in: it asks for the pool defaults. It
-	// must therefore stay non-nil, or an operator writing `connection-pool: {}` (or
-	// inheriting an empty group block) would silently get no pooling at all.
-	return out
+	return credentials.ConnectionPoolOverride(pool)
 }
 
 // openAICompatConnectionPool resolves the pool override for one OpenAI-compatible
@@ -73,17 +59,6 @@ func openAICompatConnectionPool(compat *config.OpenAICompatibility, entry *confi
 		}
 	}
 	return &merged
-}
-
-func addWeightToAttrs(weight *int, attrs map[string]string) {
-	if weight == nil {
-		return
-	}
-	normalized := *weight
-	if normalized <= 0 {
-		normalized = 0
-	}
-	attrs[coreauth.AttributeWeight] = strconv.Itoa(normalized)
 }
 
 func addConcurrencyLimitToAttrs(limit *int, attrs map[string]string) {
@@ -170,14 +145,12 @@ func (s *ConfigSynthesizer) synthesizeGeminiKeyEntries(ctx *SynthesisContext, en
 		if entry.Priority != 0 {
 			attrs["priority"] = strconv.Itoa(entry.Priority)
 		}
-		addWeightToAttrs(entry.Weight, attrs)
+		credentials.ApplyWeight(entry.Weight, attrs)
 		addConcurrencyLimitToAttrs(entry.ConcurrencyLimit, attrs)
 		if base != "" {
 			attrs["base_url"] = base
 		}
-		if entry.AllowVertexSignatures {
-			attrs["allow_vertex_signatures"] = "true"
-		}
+		credentials.ApplyGeminiOptions(entry, attrs)
 		if hash := diff.ComputeGeminiModelsHash(entry.Models); hash != "" {
 			attrs["models_hash"] = hash
 		}
@@ -242,20 +215,12 @@ func (s *ConfigSynthesizer) synthesizeClaudeKeys(ctx *SynthesisContext) []*corea
 		if ck.Priority != 0 {
 			attrs["priority"] = strconv.Itoa(ck.Priority)
 		}
-		addWeightToAttrs(ck.Weight, attrs)
+		credentials.ApplyWeight(ck.Weight, attrs)
 		addConcurrencyLimitToAttrs(ck.ConcurrencyLimit, attrs)
 		if base != "" {
 			attrs["base_url"] = base
 		}
-		if ck.RebuildMidSystemMessage {
-			attrs["rebuild_mid_system_message"] = "true"
-		}
-		if ck.NativeToolSearch {
-			attrs["native_tool_search"] = "true"
-		}
-		if profile := strings.ToLower(strings.TrimSpace(ck.FingerprintProfile)); profile != "" {
-			attrs["fingerprint_profile"] = profile
-		}
+		credentials.ApplyClaudeAttributes(ck, attrs)
 		if hash := diff.ComputeClaudeModelsHash(ck.Models); hash != "" {
 			attrs["models_hash"] = hash
 		}
@@ -333,23 +298,12 @@ func (s *ConfigSynthesizer) synthesizeCodexStyleKeys(ctx *SynthesisContext, entr
 		if entry.Priority != 0 {
 			attrs["priority"] = strconv.Itoa(entry.Priority)
 		}
-		addWeightToAttrs(entry.Weight, attrs)
+		credentials.ApplyWeight(entry.Weight, attrs)
 		addConcurrencyLimitToAttrs(entry.ConcurrencyLimit, attrs)
 		if baseURL != "" {
 			attrs["base_url"] = baseURL
 		}
-		if entry.Websockets {
-			attrs["websockets"] = "true"
-		}
-		if provider == "codex" && entry.AlphaSearch {
-			attrs[coreauth.AttributeCodexAlphaSearch] = "true"
-		}
-		if provider == "codex" && entry.DisableCodexCloaking != nil {
-			attrs[coreauth.AttributeCodexDisableCloaking] = strconv.FormatBool(*entry.DisableCodexCloaking)
-		}
-		if provider == "codex" && entry.DisableImageGeneration != nil {
-			attrs[coreauth.AttributeCodexDisableImageGeneration] = entry.DisableImageGeneration.String()
-		}
+		credentials.ApplyCodexOptions(provider, entry, attrs)
 		if hash := diff.ComputeCodexModelsHash(entry.Models); hash != "" {
 			attrs["models_hash"] = hash
 		}
@@ -426,7 +380,7 @@ func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []*cor
 			if compat.Priority != 0 {
 				attrs["priority"] = strconv.Itoa(compat.Priority)
 			}
-			addWeightToAttrs(entry.Weight, attrs)
+			credentials.ApplyWeight(entry.Weight, attrs)
 			addConcurrencyLimitToAttrs(entry.ConcurrencyLimit, attrs)
 			if key != "" {
 				attrs["api_key"] = key
@@ -535,7 +489,7 @@ func (s *ConfigSynthesizer) synthesizeVertexCompat(ctx *SynthesisContext) []*cor
 		if compat.Priority != 0 {
 			attrs["priority"] = strconv.Itoa(compat.Priority)
 		}
-		addWeightToAttrs(compat.Weight, attrs)
+		credentials.ApplyWeight(compat.Weight, attrs)
 		addConcurrencyLimitToAttrs(compat.ConcurrencyLimit, attrs)
 		if key != "" {
 			attrs["api_key"] = key
@@ -543,18 +497,7 @@ func (s *ConfigSynthesizer) synthesizeVertexCompat(ctx *SynthesisContext) []*cor
 		if hash := diff.ComputeVertexCompatModelsHash(compat.Models); hash != "" {
 			attrs["models_hash"] = hash
 		}
-		if compat.OpenAPI != nil {
-			attrs["openapi"] = strconv.FormatBool(*compat.OpenAPI)
-		}
-		if loc := strings.TrimSpace(compat.OpenAPILocation); loc != "" {
-			attrs["openapi_location"] = loc
-		}
-		if compat.StreamFunctionCallArguments {
-			attrs["stream_function_call_arguments"] = "true"
-		}
-		if compat.Interactions != nil && *compat.Interactions {
-			attrs["interactions"] = "true"
-		}
+		credentials.ApplyVertexAttributes(*compat, attrs)
 		addConfigHeadersToAttrs(compat.Headers, attrs)
 		metadata := map[string]any{}
 		if compat.DisableCooling != nil {

@@ -92,8 +92,10 @@ func TestUpgrade842ClaudeResponseSnapshotsRemainStreamLocal(t *testing.T) {
 
 func TestUpgrade842ClaudeResponseSnapshotsDoNotPinInput(t *testing.T) {
 	root := ojson.Parse(`{"model":"client-model","instructions":"small instruction","previous_response_id":"previous","prompt_cache_key":"key","safety_identifier":"safety","service_tier":"priority","truncation":"auto","reasoning":{"effort":"high"},"text":{"format":{"type":"text"}},"tool_choice":"auto","user":"user","metadata":{"nested":[{"tag":"value"}]},"tools":[{"type":"namespace","name":"editor","tools":[{"type":"function","name":"read","parameters":{"type":"object"}}]},{"type":"custom","name":"patch","format":{"type":"text"}}],"input":[{"role":"user","content":"` + strings.Repeat("unrelated-history-", 8192) + `"},{"type":"function_call","call_id":"old","name":"historic","arguments":"{}"}]}`)
-	state := newClaudeToResponsesStateFromRoot(root, false)
-	t.Run("echo", func(t *testing.T) { assertNoRequestBacking842(t, root, state.RequestEcho) })
-	t.Run("tool_winners", func(t *testing.T) { assertNoRequestBacking842(t, root, state.ToolWinners) })
-	t.Run("tool_names", func(t *testing.T) { assertNoRequestBacking842(t, root, state.ToolNames) })
+	for _, inline := range []bool{false, true} {
+		state := newClaudeToResponsesStateFromRoot(root, false, inline)
+		t.Run("echo", func(t *testing.T) { assertNoRequestBacking842(t, root, state.RequestEcho) })
+		t.Run("tool_winners", func(t *testing.T) { assertNoRequestBacking842(t, root, state.ToolWinners) })
+		t.Run("tool_names", func(t *testing.T) { assertNoRequestBacking842(t, root, state.ToolNames) })
+	}
 }

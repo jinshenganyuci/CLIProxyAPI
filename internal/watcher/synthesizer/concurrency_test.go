@@ -121,4 +121,29 @@ func TestAuthFileConcurrencyLimitAliasAndInvalidPluginValue(t *testing.T) {
 	if errSynthesize != nil || len(auths) != 1 || auths[0].ID != "valid" || coreauth.EffectiveConcurrencyLimit(auths[0]) != 3 {
 		t.Fatalf("invalid plugin limit was accepted: auths=%v, error=%v", auths, errSynthesize)
 	}
+	ctx.StrictFileParsing = true
+	if auths, err := SynthesizeAuthFile(ctx, filepath.Join(dir, "test.json"), []byte(`{"type":"test"}`)); err == nil || len(auths) != 0 {
+		t.Fatalf("strict parsing accepted an invalid plugin limit: auths=%d, error=%v", len(auths), err)
+	}
+}
+
+func TestPluginStorageReceivesConcurrencyAndRoutingOptions(t *testing.T) {
+	dir := t.TempDir()
+	storage := &v859MetadataSnapshotStorage{}
+	ctx := &SynthesisContext{AuthDir: dir, Now: time.Unix(0, 0), StrictFileParsing: true}
+	ctx.PluginAuthParser = multiAuthParserFunc(func(context.Context, pluginapi.AuthParseRequest) ([]*coreauth.Auth, bool, error) {
+		return []*coreauth.Auth{{ID: "codex.json", Provider: "codex", Metadata: map[string]any{credentialconcurrency.Field: 20}, Storage: storage}}, true, nil
+	})
+	raw := []byte(`{"type":"codex","concurrency-limit":3,"http-to-websockets":true,"proxy-url":"direct"}`)
+	auths, err := SynthesizeAuthFile(ctx, filepath.Join(dir, "codex.json"), raw)
+	if err != nil || len(auths) != 1 {
+		t.Fatalf("synthesize file: auths=%d, error=%v", len(auths), err)
+	}
+	a := auths[0]
+	if coreauth.EffectiveConcurrencyLimit(a) != 3 || storage.metadata[credentialconcurrency.Field] != 3 {
+		t.Fatal("inherited concurrency limit was lost from the credential or storage")
+	}
+	if a.Attributes[coreauth.AttributeHTTPToWebsockets] != "true" || a.ProxyURL != "direct" {
+		t.Fatal("shared SDK routing options were not projected onto the plugin credential")
+	}
 }

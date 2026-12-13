@@ -3,9 +3,12 @@ package management
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"testing"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
+	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -71,7 +74,11 @@ func TestCodexPlanFieldSyncFallbackKeepsOtherControlsUpgrade804(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			auth := &coreauth.Auth{Provider: "codex", ProxyURL: "direct", Metadata: map[string]any{"id_token": testCase.token, "plan_type": testCase.explicit, "concurrency_limit": 3}, Attributes: map[string]string{"plan_type": "old", "priority": "7"}}
-			syncAuthFilePlanTypeAttribute(auth)
+			patch, errPatch := sdkAuth.ParseCredentialFieldPatch(map[string]json.RawMessage{"plan_type": json.RawMessage(strconv.Quote(testCase.explicit))})
+			if errPatch != nil {
+				t.Fatal(errPatch)
+			}
+			patch.Apply(auth)
 			if auth.Attributes["plan_type"] != testCase.want || auth.ProxyURL != "direct" || auth.Attributes["priority"] != "7" || coreauth.EffectiveConcurrencyLimit(auth) != 3 {
 				t.Fatal("plan field synchronization changed unrelated controls")
 			}
