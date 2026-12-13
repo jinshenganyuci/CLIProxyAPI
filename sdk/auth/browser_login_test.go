@@ -44,6 +44,18 @@ type browserGrantTransport func(*http.Request) (*http.Response, error)
 
 func (f browserGrantTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestBrowserLoginGoogleUltraRejectsInvalidProxy(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.GoogleUltra.ClientID = "test-client"
+	cfg.GoogleUltra.ClientSecret = "test-secret"
+	cfg.GoogleUltra.ClientVersion = "test/1"
+	cfg.ProxyURL = "invalid://user:proxy-password@localhost"
+	login, err := BeginBrowserLogin(t.Context(), cfg, "google-ultra", "state", false)
+	if login != nil || !errors.Is(err, ErrLoginNotConfigured) || bytes.Contains([]byte(err.Error()), []byte("proxy-password")) {
+		t.Fatal("invalid proxy must reject login without disclosing credentials")
+	}
+}
+
 func TestBrowserLoginGoogleUltraExchange(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.GoogleUltra.ClientID = "test-client"

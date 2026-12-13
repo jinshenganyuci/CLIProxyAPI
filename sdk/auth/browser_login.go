@@ -101,8 +101,12 @@ func BeginBrowserLogin(ctx context.Context, cfg *config.Config, provider, state 
 		data["redirect_uri"] = devinBrowserRedirect
 		login.URL = NewDevinLogin(nil).BuildAuthorizationURL(devinBrowserRedirect, pkce.CodeChallenge, state)
 	case "google-ultra":
-		if _, err := googleultra.ResolveClientSettings(cfg); err != nil {
-			return nil, err
+		svc := googleultra.NewGoogleUltraAuth(cfg, nil)
+		if _, err := svc.ValidateConfig(); err != nil {
+			if errors.Is(err, ErrLoginNotConfigured) {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: %w", ErrLoginNotConfigured, err)
 		}
 		pkce, err := googleultra.GeneratePKCECodes()
 		if err != nil {
@@ -115,7 +119,7 @@ func BeginBrowserLogin(ctx context.Context, cfg *config.Config, provider, state 
 		}
 		redirect := fmt.Sprintf("http://127.0.0.1:%d%s", googleultra.CallbackPort, googleultra.CallbackPath)
 		data["redirect_uri"], data["nonce"] = redirect, nonce
-		login.URL = googleultra.NewGoogleUltraAuth(cfg, nil).BuildAuthURL(state, nonce, redirect, pkce.CodeChallenge, forceConsent)
+		login.URL = svc.BuildAuthURL(state, nonce, redirect, pkce.CodeChallenge, forceConsent)
 		login.Lifetime = googleultra.SignInTimeout
 	default:
 		return nil, errors.New("unsupported browser login provider")

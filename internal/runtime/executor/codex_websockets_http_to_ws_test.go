@@ -416,6 +416,9 @@ func runCodexHTTPToWSRequests(t *testing.T, exec *CodexAutoExecutor, ctx context
 	if err != nil {
 		t.Fatal(err)
 	}
+	if cliproxyexecutor.DownstreamWebsocket(ctx) && len(resp.Headers) != 0 {
+		t.Fatalf("native non-stream WebSocket exposed handshake headers: %v", resp.Headers)
+	}
 	opts.Stream = true
 	res, err := exec.ExecuteStream(ctx, auth, req, opts)
 	if err != nil {

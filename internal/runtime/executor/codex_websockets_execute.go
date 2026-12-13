@@ -92,7 +92,8 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	ctx = helps.WithPayloadFinalizer(ctx, helps.NewPayloadFinalizer(e.cfg, "codex-websockets", baseModel, to.String(), "", originalTranslated, req, opts, auth))
 	helps.SetStringIfDifferentDoc(doc, "model", baseModel)
 	helps.SetBoolIfDifferentDoc(doc, "stream", true)
-	if !cliproxyexecutor.DownstreamWebsocket(ctx) && codexHTTPToWebsocketsEnabled(auth) {
+	convertedHTTP := !cliproxyexecutor.DownstreamWebsocket(ctx) && codexHTTPToWebsocketsEnabled(auth)
+	if convertedHTTP {
 		normalizeCodexHTTPOptionsDoc(doc, false)
 	} else {
 		_ = doc.Delete("prompt_cache_retention")
@@ -260,7 +261,11 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		closeWebsocketAfterBindFailure(sess, conn, closer)
 		return resp, errBind
 	}
-	upstreamHeaders := codexWebsocketResponseHeaders(ctx, respHS, identityState)
+	// Only an opted-in HTTP conversion forwards non-stream handshake metadata.
+	var upstreamHeaders http.Header
+	if convertedHTTP {
+		upstreamHeaders = codexWebsocketResponseHeaders(ctx, respHS, identityState)
+	}
 	recordAPIWebsocketHandshake(ctx, e.cfg, respHS)
 	reporter.StartResponseTTFT()
 	if isEphemeralSession {

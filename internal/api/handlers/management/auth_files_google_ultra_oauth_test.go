@@ -121,4 +121,20 @@ func TestGoogleUltraLoginBindsCallbackDirectoryAndProxy(t *testing.T) {
 			t.Fatal("pending login did not retain its callback directory and selected route")
 		}
 	}
+
+	cfg.ProxyURL = "http://127.0.0.1:8899"
+	h.SetConfig(cfg)
+	rec := start(`{"provider":"google-ultra"}`)
+	var resp struct {
+		State string `json:"state"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &resp) != nil || resp.State == "" {
+		t.Fatalf("expected a pending login using the global proxy, got status %d", rec.Code)
+	}
+	t.Cleanup(func() { CancelOAuthSession(resp.State) })
+	h.SetConfig(&config.Config{AuthDir: t.TempDir()})
+	session, ok := oauthSessions.Get(resp.State)
+	if !ok || session.CallbackAuthDir != cfg.AuthDir || session.ProxyURL != cfg.ProxyURL {
+		t.Fatal("pending login lost its callback directory or inherited route after reload")
+	}
 }

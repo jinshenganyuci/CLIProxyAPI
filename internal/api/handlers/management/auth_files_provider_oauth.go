@@ -2240,7 +2240,8 @@ func (h *Handler) RequestGoogleUltraToken(c *gin.Context) {
 		}
 		return
 	}
-	registerOAuthSessionWithOptions(state, "google-ultra", cfg.AuthDir, sessionProxyURL)
+	// Bind the effective route to this login, but persist only an explicit credential override.
+	registerOAuthSessionWithOptions(state, "google-ultra", cfg.AuthDir, cfg.ProxyURL)
 	respPayload := gin.H{"status": "ok", "url": login.URL, "state": state, "expires_in": int(login.Lifetime.Seconds())}
 	bindOAuthSessionTarget(c, state, respPayload)
 

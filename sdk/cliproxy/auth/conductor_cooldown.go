@@ -2555,6 +2555,10 @@ func applyCredentialResult(ctx context.Context, auth *Auth, result Result, model
 				// A disabled credential (operator action or terminal TOS) is
 				// terminal until explicitly re-enabled; a late failure must not
 				// overwrite its disabled state or arm a new cooldown.
+			} else if wasTerminalUnauthorized && !isForceCooldownError(result.Error) && cooldownErrorReason(result.Error) == "transient_error" {
+				// An in-flight server error from the rejected grant cannot start a
+				// new model cooldown that would outlive recovery. Keep independent
+				// failures already recorded, explicit policies and quota feedback.
 			} else if !shouldSkipCredentialCooldown(result.Error) {
 				disableCooling := policy.DisableCooling
 				if result.Error != nil && result.Error.Code == ErrorCodeForceCooldown {

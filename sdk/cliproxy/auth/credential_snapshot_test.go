@@ -45,6 +45,35 @@ func TestEqualSchedulingCooldownsPreservesRealChanges(t *testing.T) {
 	}
 }
 
+func TestTerminalUnauthorizedFencesLateTransientModelCooldown(t *testing.T) {
+	now := time.Now()
+	auth := &Auth{ID: "codex", Provider: "codex", Status: StatusActive}
+	policy := CredentialResultPolicy{TransientErrorCooldownSeconds: 60}
+	failure := Result{Model: "prior", Error: &Error{HTTPStatus: http.StatusInternalServerError}}
+	ApplyCredentialFeedback(auth, failure, now, policy)
+	auth.Status, auth.Unavailable, auth.NextRetryAfter = StatusError, true, time.Time{}
+	auth.LastError = &Error{HTTPStatus: http.StatusUnauthorized}
+	failure.Model = "late"
+	ApplyCredentialFeedback(auth, failure, now.Add(time.Second), policy)
+	failure.Error = &Error{HTTPStatus: http.StatusTooManyRequests}
+	ApplyCredentialFeedback(auth, failure, now.Add(2*time.Second), policy)
+	failure.Model = "forced"
+	failure.Error = &Error{HTTPStatus: http.StatusServiceUnavailable, Code: ErrorCodeForceCooldown}
+	ApplyCredentialFeedback(auth, failure, now.Add(3*time.Second), policy)
+	reset := ResetCredentialQuota(auth, nil, now.Add(4*time.Second))
+	if !hasUnauthorizedAuthFailure(auth) || len(reset.Models) != 1 || reset.Models[0] != "late" {
+		t.Fatalf("reset changed terminal state or missed quota: %+v", reset)
+	}
+	if s := auth.ModelStates["late"]; s == nil || s.Unavailable || !s.NextRetryAfter.IsZero() {
+		t.Fatalf("late error left a model cooldown after reset: %+v", s)
+	}
+	for _, key := range []string{"prior", "forced"} {
+		if s := auth.ModelStates[key]; s == nil || !s.Unavailable || !s.NextRetryAfter.After(now) {
+			t.Fatalf("reset lost independent cooldown on %s: %+v", key, s)
+		}
+	}
+}
+
 func TestQuotaResetPreservesMaskedNonQuotaFailure(t *testing.T) {
 	at := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
 	for _, challenge := range []bool{false, true} {
