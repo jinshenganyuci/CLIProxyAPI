@@ -3,9 +3,14 @@
 The image serves `static/management.html` at `/management.html`. It is built from:
 
 - repository: `router-for-me/Cli-Proxy-API-Management-Center`
-- tag: `v1.29.6`
-- commit: `34951f816c2f55b736616b24c2e8e5e14c7af3d4`
-- patch: `management-center-v1.29.6-credential-identity.patch`
+- tag: `v1.29.7`
+- commit: `2f5ab0eda009a91b7658c065f18a9c310cd5c192`
+- patch: `management-center-v1.29.7-credential-identity.patch`
+
+Management Center v1.29.7 puts the connection and version details at the top of the System page.
+Search filters the loaded model list by ID, alias, or display name. Select a result
+or press Enter to copy its canonical ID. The API address can also be copied.
+The request log settings still open after seven clicks on the management version.
 
 Management Center v1.29.6 adds Google (SIWG) sign-in and per-model quota queries.
 The login dialog checks the client ID, secret and version before requesting an
@@ -392,9 +397,9 @@ Rebuild the asset from a clean checkout:
 
 ```sh
 git clone https://github.com/router-for-me/Cli-Proxy-API-Management-Center.git management-center
-git -C management-center checkout --detach 34951f816c2f55b736616b24c2e8e5e14c7af3d4
-git -C management-center apply ../webui/management-center-v1.29.6-credential-identity.patch
-docker run --rm -e VERSION=v1.29.6 \
+git -C management-center checkout --detach 2f5ab0eda009a91b7658c065f18a9c310cd5c192
+git -C management-center apply ../webui/management-center-v1.29.7-credential-identity.patch
+docker run --rm -e VERSION=v1.29.7 \
   -v "$PWD/management-center:/app" -w /app oven/bun:1.4.3 \
   sh -c 'bun install --frozen-lockfile && bun run verify'
 install -m 0644 management-center/dist/index.html static/management.html
@@ -404,7 +409,7 @@ sha256sum static/management.html
 Expected SHA-256 for this source snapshot:
 
 ```text
-b0ee750fd14218c17a0592fab864c88906b9dff823e0f91e522067a2f6bb2244
+1ba9519cfa19443e052bb0a5b0921ba179ae8540245e60d7653ef1ce4ff3e4a2
 ```
 
 The Docker image sets `MANAGEMENT_STATIC_IMMUTABLE=true` so the upstream panel
