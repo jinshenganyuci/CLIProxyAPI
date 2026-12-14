@@ -221,7 +221,8 @@ func synthesizeFileAuths(ctx *SynthesisContext, fullPath string, data []byte) ([
 				if _, inherited := auth.Attributes[coreauth.AttributeFilePriority]; inherited {
 					syncStorageMetadata = true
 				}
-				ApplyAuthExcludedModelsMeta(auth, perAccountExcluded, "oauth")
+				coreauth.InheritFileAuthKind(auth, metadata)
+				ApplyAuthExcludedModelsMeta(auth, perAccountExcluded, resolveSynthesizedFileAuthKind(auth))
 				if syncStorageMetadata {
 					if setter, ok := auth.Storage.(interface{ SetMetadata(map[string]any) }); ok {
 						setter.SetMetadata(auth.Metadata)
@@ -263,9 +264,17 @@ func synthesizeFileAuths(ctx *SynthesisContext, fullPath string, data []byte) ([
 	if errLimit := coreauth.ApplyAuthConcurrencyLimitMetadata(a, metadata); errLimit != nil {
 		return nil, false, fmt.Errorf("invalid auth concurrency limit in %s: %w", filepath.Base(fullPath), errLimit)
 	}
-	ApplyAuthExcludedModelsMeta(a, perAccountExcluded, "oauth")
+	ApplyAuthExcludedModelsMeta(a, perAccountExcluded, resolveSynthesizedFileAuthKind(a))
 	a.BindFileSnapshot(fullPath, data)
 	return []*coreauth.Auth{a}, false, nil
+}
+
+// resolveSynthesizedFileAuthKind resolves the canonical auth_kind for a
+// file-backed credential, defaulting to OAuth when none is detected.
+// Unrecognized non-empty auth_kind attributes (such as setup_token) return
+// empty so ApplyAuthExcludedModelsMeta leaves them intact.
+func resolveSynthesizedFileAuthKind(auth *coreauth.Auth) string {
+	return coreauth.ResolveFileAuthKind(auth)
 }
 
 func fileRelativeAuthID(authDir, fullPath string) string {

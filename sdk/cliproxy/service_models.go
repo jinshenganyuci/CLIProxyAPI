@@ -158,9 +158,13 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 		}
 	case "codex":
 		if authKind == "apikey" {
-			if entry := resolveConfigCodexKeyForConfig(cfg, a); entry != nil {
-				models = buildCodexConfigModels(entry)
-				excluded = entry.ExcludedModels
+			if !isNonConfigCatalogAuth(a) {
+				if entry := resolveConfigCodexKeyForConfig(cfg, a); entry != nil {
+					models = buildCodexConfigModels(entry)
+					excluded = entry.ExcludedModels
+				}
+			} else {
+				models = buildCodexConfigModels(&config.CodexKey{})
 			}
 			break
 		}
@@ -273,13 +277,17 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				}
 				return true
 			}
-
-			if compatCache != nil && compatCache.cfg == cfg {
+			allowConfigCompat := true
+			if a.AuthKind() == coreauth.AuthKindAPIKey {
+				if src := a.AuthSourceKind(); src != "" && src != coreauth.AuthSourceConfig {
+					allowConfigCompat = false
+				}
+			}
+			if allowConfigCompat && compatCache != nil && compatCache.cfg == cfg {
 				if cached, ok := compatCache.lookup(a, compatName); ok {
 					isCompatAuth = true
 					if providerKey == "" {
 						providerKey = cached.providerKey
-
 					}
 					if providerKey == "" {
 						providerKey = "openai-compatibility"
@@ -299,8 +307,10 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 					return published
 				}
 			}
-			if compat := coreauth.ResolveCatalogOpenAICompatConfig(cfg.OpenAICompatibility, a, compatName); compat != nil && registerCompat(compat) {
-				return published
+			if allowConfigCompat {
+				if compat := coreauth.ResolveCatalogOpenAICompatConfig(cfg.OpenAICompatibility, a, compatName); compat != nil && registerCompat(compat) {
+					return published
+				}
 			}
 			if isCompatAuth {
 				models = s.appendPluginModels(providerKey, nil, nil)
@@ -429,8 +439,12 @@ func (s *Service) resolveConfigClaudeKey(auth *coreauth.Auth) *config.ClaudeKey 
 	return resolveConfigClaudeKeyForConfig(s.currentConfig(), auth)
 }
 
+func isNonConfigCatalogAuth(auth *coreauth.Auth) bool {
+	return auth == nil || (auth.AuthSourceKind() != "" && auth.AuthSourceKind() != coreauth.AuthSourceConfig)
+}
+
 func resolveConfigClaudeKeyForConfig(cfg *config.Config, auth *coreauth.Auth) *config.ClaudeKey {
-	if cfg == nil {
+	if cfg == nil || isNonConfigCatalogAuth(auth) {
 		return nil
 	}
 	return coreauth.ResolveCatalogAPIKeyConfig(cfg.ClaudeKey, auth)
@@ -441,7 +455,7 @@ func (s *Service) resolveConfigGeminiKey(auth *coreauth.Auth) *config.GeminiKey 
 }
 
 func resolveConfigGeminiKeyForConfig(cfg *config.Config, auth *coreauth.Auth) *config.GeminiKey {
-	if cfg == nil {
+	if cfg == nil || isNonConfigCatalogAuth(auth) {
 		return nil
 	}
 	return coreauth.ResolveCatalogAPIKeyConfig(cfg.GeminiKey, auth)
@@ -452,7 +466,7 @@ func (s *Service) resolveConfigInteractionsKey(auth *coreauth.Auth) *config.Gemi
 }
 
 func resolveConfigInteractionsKeyForConfig(cfg *config.Config, auth *coreauth.Auth) *config.GeminiKey {
-	if cfg == nil {
+	if cfg == nil || isNonConfigCatalogAuth(auth) {
 		return nil
 	}
 	return coreauth.ResolveCatalogAPIKeyConfig(cfg.InteractionsKey, auth)
@@ -463,7 +477,7 @@ func (s *Service) resolveConfigVertexCompatKey(auth *coreauth.Auth) *config.Vert
 }
 
 func resolveConfigVertexCompatKeyForConfig(cfg *config.Config, auth *coreauth.Auth) *config.VertexCompatKey {
-	if cfg == nil {
+	if cfg == nil || isNonConfigCatalogAuth(auth) {
 		return nil
 	}
 	return coreauth.ResolveCatalogAPIKeyConfig(cfg.VertexCompatAPIKey, auth)
@@ -474,7 +488,7 @@ func (s *Service) resolveConfigCodexKey(auth *coreauth.Auth) *config.CodexKey {
 }
 
 func resolveConfigCodexKeyForConfig(cfg *config.Config, auth *coreauth.Auth) *config.CodexKey {
-	if cfg == nil {
+	if cfg == nil || isNonConfigCatalogAuth(auth) {
 		return nil
 	}
 	return coreauth.ResolveCatalogAPIKeyConfig(cfg.CodexKey, auth)
@@ -485,7 +499,7 @@ func (s *Service) resolveConfigXAIKey(auth *coreauth.Auth) *config.XAIKey {
 }
 
 func resolveConfigXAIKeyForConfig(cfg *config.Config, auth *coreauth.Auth) *config.XAIKey {
-	if cfg == nil {
+	if cfg == nil || isNonConfigCatalogAuth(auth) {
 		return nil
 	}
 	return coreauth.ResolveCatalogAPIKeyConfig(cfg.XAIKey, auth)
@@ -496,7 +510,7 @@ func (s *Service) resolveConfigMetaKey(auth *coreauth.Auth) *config.MetaKey {
 }
 
 func resolveConfigMetaKeyForConfig(cfg *config.Config, auth *coreauth.Auth) *config.MetaKey {
-	if cfg == nil {
+	if cfg == nil || isNonConfigCatalogAuth(auth) {
 		return nil
 	}
 	return coreauth.ResolveCatalogAPIKeyConfig(cfg.MetaKey, auth)

@@ -396,6 +396,12 @@ func (m *Manager) updateRefreshedAuthWithStatus(ctx context.Context, base, updat
 		// persistence patch. Derive only changed credential partitions so their
 		// explicit refresh keeps version fences and the ordinary save disk policy.
 		if patch := codex.NewCredentialRefreshPatchForChanges(base.Metadata, updated.Metadata); patch != nil {
+			// Only the original file parser can authorize an OAuth override of
+			// an API-key file. A refresh result cannot grant itself this right.
+			if base.AuthKind() == AuthKindOAuth && !IsCodexUseSIWC(base) && explicitAuthKind(base) == AuthKindOAuth &&
+				authAttribute(base, AttributePluginOwned) == "true" && authAttribute(base, "plugin_oauth_override") == "true" {
+				patch.SetAllowDiskAPIKeyMetadata(true)
+			}
 			updated = updated.Clone()
 			updated.CodexRefreshPatch = patch
 		}
@@ -568,6 +574,17 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 		return nil, false, true, false, fmt.Errorf("update meta auth %s: credentials changed during mint", auth.ID)
 	}
 	baseSuperseded = base != nil && (existing.CredentialVersion != base.CredentialVersion || CredentialsChanged(base, existing))
+	// Do not let an in-flight OAuth refresh or prepare overwrite a credential that no longer permits refresh.
+	if mode == updateModeRefresh && authDisallowsRefresh(existing) {
+		current := existing.Clone()
+		m.mu.Unlock()
+		return current, false, true, false, nil
+	}
+	if mode == updateModePrepare && authDisallowsRefresh(existing) && ((base != nil && !authDisallowsRefresh(base)) || !authDisallowsRefresh(auth)) {
+		current := existing.Clone()
+		m.mu.Unlock()
+		return current, false, true, false, nil
+	}
 	// Do not let an in-flight refresh overwrite credentials committed after its snapshot.
 	if mode == updateModeRefresh && baseSuperseded {
 		if auth.CodexRefreshPatch == nil || !auth.CodexRefreshPatch.CanApplyTo(existing.Metadata) {
@@ -586,6 +603,17 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 	if mode == updateModeRefresh {
 		merged := MergeRefreshedAuth(base, existing, auth)
 		if merged != nil {
+			// Plugin ownership and file overrides belong to the loaded credential.
+			// A refresh must not introduce an override for a subsequent rotation.
+			if IsCodexAuthRecord(existing) && merged.Attributes != nil {
+				for _, key := range []string{AttributePluginOwned, "plugin_oauth_override"} {
+					if value, ok := existing.Attributes[key]; ok {
+						merged.Attributes[key] = value
+					} else {
+						delete(merged.Attributes, key)
+					}
+				}
+			}
 			if merged.Disabled || merged.Status == StatusDisabled {
 				merged.RefreshFailures = auth.RefreshFailures
 			}
@@ -793,8 +821,10 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 		if mode != updateModeRefresh {
 			if !credentialMaterialChanged(existing, auth) {
 				auth.LastRefreshedAt = existing.LastRefreshedAt
-				auth.NextRefreshAfter = existing.NextRefreshAfter
-				auth.RefreshFailures = existing.RefreshFailures
+				if !authDisallowsRefresh(auth) {
+					auth.NextRefreshAfter = existing.NextRefreshAfter
+					auth.RefreshFailures = existing.RefreshFailures
+				}
 			} else if authHasUnchangedRejectedRefreshToken(auth) {
 				if exp, ok := auth.AccessTokenExpirationTime(); ok && !exp.IsZero() && exp.After(now) {
 					auth.NextRefreshAfter = exp

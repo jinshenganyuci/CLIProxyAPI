@@ -328,6 +328,9 @@ func (h *Handler) resolveXAIToken(ctx context.Context, auth *coreauth.Auth, requ
 	if auth == nil {
 		return "", nil
 	}
+	if auth.AuthKind() == coreauth.AuthKindAPIKey {
+		return xaiTokenValue(auth), nil
+	}
 
 	current := xaiTokenValue(auth)
 	if current != "" && !xaiOAuthTokenNeedsRefresh(auth) {
@@ -363,9 +366,10 @@ func (h *Handler) resolveXAIToken(ctx context.Context, auth *coreauth.Auth, requ
 	}
 
 	now := time.Now()
-	metadata := make(map[string]any, len(auth.Metadata)+10)
-	if auth.Metadata != nil {
-		for k, v := range auth.Metadata {
+	updated := auth.Clone()
+	metadata := make(map[string]any, len(updated.Metadata)+10)
+	if updated.Metadata != nil {
+		for k, v := range updated.Metadata {
 			metadata[k] = v
 		}
 	}
@@ -400,11 +404,11 @@ func (h *Handler) resolveXAIToken(ctx context.Context, auth *coreauth.Auth, requ
 		metadata["base_url"] = xaiauth.DefaultAPIBaseURL
 	}
 	metadata["last_refresh"] = now.UTC().Format(time.RFC3339)
-	auth.Metadata = metadata
+	updated.Metadata = metadata
 
-	attributes := make(map[string]string, len(auth.Attributes)+2)
-	if auth.Attributes != nil {
-		for k, v := range auth.Attributes {
+	attributes := make(map[string]string, len(updated.Attributes)+2)
+	if updated.Attributes != nil {
+		for k, v := range updated.Attributes {
 			attributes[k] = v
 		}
 	}
@@ -412,9 +416,9 @@ func (h *Handler) resolveXAIToken(ctx context.Context, auth *coreauth.Auth, requ
 	if strings.TrimSpace(attributes["base_url"]) == "" {
 		attributes["base_url"] = xaiauth.DefaultAPIBaseURL
 	}
-	auth.Attributes = attributes
+	updated.Attributes = attributes
 
-	if ts := xaiTokenStorage(auth); ts != nil {
+	if ts := xaiTokenStorage(updated); ts != nil {
 		copyStorage := *ts
 		copyStorage.AccessToken = strings.TrimSpace(td.AccessToken)
 		if strings.TrimSpace(td.RefreshToken) != "" {
@@ -439,27 +443,27 @@ func (h *Handler) resolveXAIToken(ctx context.Context, auth *coreauth.Auth, requ
 			copyStorage.Subject = strings.TrimSpace(td.Subject)
 		}
 		copyStorage.LastRefresh = now.UTC().Format(time.RFC3339)
-		auth.Storage = &copyStorage
+		updated.Storage = &copyStorage
 	}
 
 	if h != nil && h.authManager != nil {
-		auth.LastRefreshedAt = now
-		auth.UpdatedAt = now
-		updated, errUpdate := h.authManager.UpdateRefreshedAuth(ctx, base, auth)
+		updated.LastRefreshedAt = now
+		updated.UpdatedAt = now
+		committed, errUpdate := h.authManager.UpdateRefreshedAuth(ctx, base, updated)
 		if errUpdate != nil {
-			return "", fmt.Errorf("update refreshed xai oauth credential: %w", errUpdate)
+			return "", fmt.Errorf("xai credential changed or removed during oauth token refresh: %w", errUpdate)
 		}
-		if updated == nil {
-			return "", fmt.Errorf("xai oauth credential was removed during refresh")
+		if committed == nil {
+			return "", fmt.Errorf("xai credential removed during oauth token refresh")
 		}
-		*auth = *updated.Clone()
-		return xaiTokenValue(updated), nil
-	}
-	if h != nil {
-		if store := h.tokenStoreWithBaseDir(); store != nil && !coreauth.IsConfigAPIKeyAuth(auth) {
-			if _, errSave := store.Save(ctx, auth); errSave != nil {
-				log.WithError(errSave).Warn("management APICall: failed to persist refreshed xai oauth token")
-			}
+		if committed.AuthKind() == coreauth.AuthKindAPIKey {
+			return "", fmt.Errorf("xai credential switched to apikey during oauth token refresh")
+		}
+		*auth = *committed.Clone()
+		return xaiTokenValue(committed), nil
+	} else if store := h.tokenStoreWithBaseDir(); store != nil && !coreauth.IsConfigAPIKeyAuth(updated) && updated.AuthKind() != coreauth.AuthKindAPIKey {
+		if _, errSave := store.Save(ctx, updated); errSave != nil {
+			log.WithError(errSave).Warn("management APICall: failed to persist refreshed xai oauth token")
 		}
 	}
 	return strings.TrimSpace(td.AccessToken), nil
@@ -574,6 +578,9 @@ func (h *Handler) refreshAntigravityOAuthAccessToken(ctx context.Context, auth *
 	if auth == nil {
 		return "", nil
 	}
+	if auth.AuthKind() == coreauth.AuthKindAPIKey {
+		return tokenValueForAuth(auth), nil
+	}
 
 	metadata := auth.Metadata
 	if len(metadata) == 0 {
@@ -610,6 +617,7 @@ func (h *Handler) refreshAntigravityOAuthAccessToken(ctx context.Context, auth *
 	if errTransport != nil {
 		return "", errTransport
 	}
+	base := auth.Clone()
 	httpClient := &http.Client{
 		Timeout:   defaultAPICallTimeout,
 		Transport: transport,
@@ -646,25 +654,36 @@ func (h *Handler) refreshAntigravityOAuthAccessToken(ctx context.Context, auth *
 		return "", fmt.Errorf("antigravity oauth token refresh returned empty access_token")
 	}
 
-	if auth.Metadata == nil {
-		auth.Metadata = make(map[string]any)
+	updated := auth.Clone()
+	if updated.Metadata == nil {
+		updated.Metadata = make(map[string]any)
 	}
 	now := time.Now()
-	auth.Metadata["access_token"] = strings.TrimSpace(tokenResp.AccessToken)
+	updated.Metadata["access_token"] = strings.TrimSpace(tokenResp.AccessToken)
 	if strings.TrimSpace(tokenResp.RefreshToken) != "" {
-		auth.Metadata["refresh_token"] = strings.TrimSpace(tokenResp.RefreshToken)
+		updated.Metadata["refresh_token"] = strings.TrimSpace(tokenResp.RefreshToken)
 	}
 	if tokenResp.ExpiresIn > 0 {
-		auth.Metadata["expires_in"] = tokenResp.ExpiresIn
-		auth.Metadata["timestamp"] = now.UnixMilli()
-		auth.Metadata["expired"] = now.Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339)
+		updated.Metadata["expires_in"] = tokenResp.ExpiresIn
+		updated.Metadata["timestamp"] = now.UnixMilli()
+		updated.Metadata["expired"] = now.Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339)
 	}
-	auth.Metadata["type"] = "antigravity"
+	updated.Metadata["type"] = "antigravity"
 
 	if h != nil && h.authManager != nil {
-		auth.LastRefreshedAt = now
-		auth.UpdatedAt = now
-		_, _ = h.authManager.Update(ctx, auth)
+		updated.LastRefreshedAt = now
+		updated.UpdatedAt = now
+		committed, errUpdate := h.authManager.UpdateRefreshedAuth(ctx, base, updated)
+		if errUpdate != nil {
+			return "", fmt.Errorf("antigravity credential changed or removed during oauth token refresh: %w", errUpdate)
+		}
+		if committed == nil {
+			return "", fmt.Errorf("antigravity credential removed during oauth token refresh")
+		}
+		if committed.AuthKind() == coreauth.AuthKindAPIKey {
+			return "", fmt.Errorf("antigravity credential switched to apikey during oauth token refresh")
+		}
+		return stringValue(committed.Metadata, "access_token"), nil
 	}
 
 	return strings.TrimSpace(tokenResp.AccessToken), nil
@@ -725,6 +744,9 @@ func (h *Handler) resolveMetaToken(ctx context.Context, auth *coreauth.Auth, req
 	}
 	if token := metaTokenFromAuth(auth); token != "" {
 		return token, nil
+	}
+	if coreauth.IsConfigAPIKeyAuth(auth) || coreauth.IsExplicitAPIKeyAuth(auth) {
+		return "", nil
 	}
 	var cfg *config.Config
 	if h != nil {
@@ -1058,7 +1080,7 @@ func resolveAPIKeyConfig[T apiKeyConfigEntry](entries []T, auth *coreauth.Auth) 
 }
 
 func proxyURLFromAPIKeyConfig(cfg *config.Config, auth *coreauth.Auth) string {
-	if cfg == nil || auth == nil {
+	if cfg == nil || auth == nil || isFileBackedUsageAuth(auth) {
 		return ""
 	}
 	authKind, authAccount := auth.AccountInfo()

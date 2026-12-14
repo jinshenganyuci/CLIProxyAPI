@@ -238,16 +238,8 @@ func codexSessionHeaderValue(headers http.Header) string {
 }
 
 func codexAuthUsesAPIKey(auth *cliproxyauth.Auth) bool {
-	if auth == nil {
-		return false
-	}
-	if auth.AuthKind() == cliproxyauth.AuthKindAPIKey {
-		return true
-	}
-	if auth.Attributes != nil {
-		return strings.TrimSpace(auth.Attributes["api_key"]) != ""
-	}
-	return false
+	// Explicit OAuth and SIWC take precedence over a derived API key.
+	return auth.AuthKind() == cliproxyauth.AuthKindAPIKey
 }
 
 func ensureHeaderCasePreserved(target http.Header, source http.Header, key, configValue, fallbackValue string) {

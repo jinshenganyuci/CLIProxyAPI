@@ -14,7 +14,9 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/credentialfile"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/credentialconcurrency"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -354,6 +356,21 @@ func (s *FileTokenStore) readAuthFiles(path, baseDir string) ([]*cliproxyauth.Au
 				auth.Attributes[cliproxyauth.AttributeSource] = path
 				auth.Attributes[cliproxyauth.AttributeSourceBackend] = cliproxyauth.AuthSourceFile
 				auth.Attributes[cliproxyauth.AttributePluginOwned] = "true"
+				cliproxyauth.InheritFileAuthKind(auth, metadata)
+				normalizePluginFileStoreAuthKind(auth)
+				_, syncStorageMetadata := metadata[credentialconcurrency.Field]
+				if strings.EqualFold(provider, "codex") {
+					// Match watcher reloads when a plugin omits file-owned identity fields.
+					for _, key := range []string{codex.CredentialIdentityVersionMetadataKey, codex.CredentialIdentityNamespaceMetadataKey} {
+						if value, exists := metadata[key]; exists {
+							if auth.Metadata == nil {
+								auth.Metadata = make(map[string]any)
+							}
+							auth.Metadata[key] = value
+							syncStorageMetadata = true
+						}
+					}
+				}
 				if disabled {
 					auth.Disabled = true
 					auth.Status = cliproxyauth.StatusDisabled
@@ -375,7 +392,7 @@ func (s *FileTokenStore) readAuthFiles(path, baseDir string) ([]*cliproxyauth.Au
 					return nil, errLimit
 				}
 				cliproxyauth.ApplyAuthPriorityMetadata(auth, metadata)
-				if _, inherited := auth.Attributes[cliproxyauth.AttributeFilePriority]; inherited {
+				if _, inherited := auth.Attributes[cliproxyauth.AttributeFilePriority]; inherited || syncStorageMetadata {
 					if setter, ok := auth.Storage.(interface{ SetMetadata(map[string]any) }); ok {
 						setter.SetMetadata(auth.Metadata)
 					}
@@ -422,6 +439,9 @@ func (s *FileTokenStore) readAuthFiles(path, baseDir string) ([]*cliproxyauth.Au
 		LastRefreshedAt:  time.Time{},
 		NextRefreshAfter: time.Time{},
 	}
+	if kind := cliproxyauth.ResolveFileAuthKind(auth); kind != "" {
+		auth.Attributes[cliproxyauth.AttributeAuthKind] = kind
+	}
 	if email, ok := metadata["email"].(string); ok && email != "" {
 		auth.Attributes["email"] = email
 	}
@@ -449,6 +469,15 @@ func parsePluginAuthFile(parser PluginAuthParser, req pluginapi.AuthParseRequest
 		return nil, handled, errParse
 	}
 	return []*cliproxyauth.Auth{auth}, true, nil
+}
+
+func normalizePluginFileStoreAuthKind(auth *cliproxyauth.Auth) {
+	if auth == nil || auth.Attributes == nil {
+		return
+	}
+	if kind := cliproxyauth.ResolveFileAuthKind(auth); kind != "" {
+		auth.Attributes[cliproxyauth.AttributeAuthKind] = kind
+	}
 }
 
 func compactPluginAuths(auths []*cliproxyauth.Auth) []*cliproxyauth.Auth {

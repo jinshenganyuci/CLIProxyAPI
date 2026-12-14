@@ -17,7 +17,7 @@ import (
 )
 
 func TestAPICallXAIRefreshPreservesConcurrentControlChanges(t *testing.T) {
-	for _, action := range []string{"edit", "delete", "replace"} {
+	for _, action := range []string{"edit", "delete", "replace", "switch-to-apikey"} {
 		t.Run(action, func(t *testing.T) {
 			started, release := make(chan struct{}), make(chan struct{})
 			tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +70,17 @@ func TestAPICallXAIRefreshPreservesConcurrentControlChanges(t *testing.T) {
 				if errEdit != nil {
 					t.Fatal(errEdit)
 				}
+			} else if action == "switch-to-apikey" {
+				switched, ok := manager.GetByID(auth.ID)
+				if !ok {
+					t.Fatal("missing credential before auth_kind change")
+				}
+				switched.Attributes = map[string]string{coreauth.AttributeAuthKind: coreauth.AuthKindAPIKey}
+				switched.Metadata["auth_kind"] = coreauth.AuthKindAPIKey
+				switched.Metadata["access_token"] = "fixture-static-key"
+				if _, errUpdate := manager.Update(context.Background(), switched); errUpdate != nil {
+					t.Fatal(errUpdate)
+				}
 			} else {
 				manager.Remove(context.Background(), auth.ID)
 				if errDelete := store.Delete(context.Background(), auth.ID); errDelete != nil {
@@ -107,6 +118,13 @@ func TestAPICallXAIRefreshPreservesConcurrentControlChanges(t *testing.T) {
 			} else {
 				if recorder.Code < 400 || upstreamHits.Load() != 0 {
 					t.Fatalf("obsolete refresh reached upstream: status=%d hits=%d", recorder.Code, upstreamHits.Load())
+				}
+				if action == "switch-to-apikey" {
+					for _, value := range []*coreauth.Auth{live, saved} {
+						if value == nil || value.AuthKind() != coreauth.AuthKindAPIKey || value.Metadata["access_token"] != "fixture-static-key" || value.ProxyURL != "direct" || coreauth.EffectiveConcurrencyLimit(value) != 10 {
+							t.Fatal("obsolete refresh changed the static credential or its controls")
+						}
+					}
 				}
 				if action == "delete" && (live != nil || saved != nil) {
 					t.Fatal("refresh resurrected deleted credential")
