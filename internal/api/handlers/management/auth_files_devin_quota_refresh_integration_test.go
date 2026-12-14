@@ -73,9 +73,13 @@ func TestRefreshAuthFiles_DevinQuotaObservationSurvivesManagerAndList(t *testing
 			auth := &coreauth.Auth{
 				ID: "devin-quota-http.json", FileName: "devin-quota-http.json", Provider: "devin",
 				Status: coreauth.StatusActive, ProxyURL: proxy.URL, Prefix: "operator-prefix",
-				Attributes: map[string]string{"path": path, "api_key": token, "base_url": targetURL, "weight": "3"},
+				// Devin OAuth stores the permanent session in both token fields.
+				Attributes: map[string]string{
+					"path": path, "api_key": token, "session_token": token, "auth_kind": coreauth.AuthKindOAuth,
+					"base_url": targetURL, "weight": "3",
+				},
 				Metadata: map[string]any{
-					"type": "devin", "api_key": token, "base_url": targetURL,
+					"type": "devin", "api_key": token, "session_token": token, "auth_kind": coreauth.AuthKindOAuth, "base_url": targetURL,
 					"proxy_url": proxy.URL, "weight": 3, "request_retry": 2,
 				},
 				Quota: coreauth.QuotaState{
@@ -161,6 +165,9 @@ func TestRefreshAuthFiles_DevinQuotaObservationSurvivesManagerAndList(t *testing
 			var persisted map[string]any
 			if errDecode := json.Unmarshal(data, &persisted); errDecode != nil {
 				t.Fatalf("decode persisted credential: %v", errDecode)
+			}
+			if current.AuthKind() != coreauth.AuthKindOAuth || persisted["auth_kind"] != coreauth.AuthKindOAuth || persisted["session_token"] != token {
+				t.Fatal("quota refresh changed the OAuth credential kind or session")
 			}
 			if current.Metadata["plan"] != "Pro" || persisted["plan"] != "Pro" || persisted["proxy_url"] != proxy.URL || persisted["api_key"] != token {
 				t.Fatal("refresh failed to persist durable provider metadata and configured proxy")

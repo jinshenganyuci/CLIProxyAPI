@@ -70,3 +70,38 @@ func TestCodexSIWCAttributeSwitchFencesEqualTokens(t *testing.T) {
 		t.Fatal("partition switch must fence old results without treating it as a new login")
 	}
 }
+
+func TestDevinStaticKeyCannotRefreshOrScheduleQuotaProbe(t *testing.T) {
+	for _, kind := range []string{"inferred", "explicit"} {
+		t.Run(kind, func(t *testing.T) {
+			m := NewManager(nil, nil, nil)
+			exec := &apiKeyGuardRefreshExecutor{id: "devin"}
+			m.RegisterExecutor(exec)
+			now := time.Now()
+			const token = "devin-session-token$synthetic-static"
+			a := &Auth{
+				ID: "devin-static.json", FileName: "devin-static.json", Provider: "devin", Status: StatusActive,
+				Attributes: map[string]string{AttributeAPIKey: token},
+				Metadata:   map[string]any{"type": "devin", "api_key": token, "refresh_token": "stray"},
+				Quota:      QuotaState{Exceeded: true, Reason: "credential_quota", NextRecoverAt: now.Add(time.Hour)},
+			}
+			if kind == "explicit" {
+				a.Metadata[AttributeAuthKind] = AuthKindAPIKey
+				a.Metadata["session_token"] = token
+			}
+			registered, err := m.Register(t.Context(), a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, errForce := m.ForceRefreshAuth(t.Context(), a.ID); errForce == nil {
+				t.Fatal("static key accepted a manual refresh")
+			}
+			if len(m.ForceRefreshAll(t.Context())) != 0 || exec.calls.Load() != 0 {
+				t.Fatal("manual or bulk refresh reached the static key executor")
+			}
+			if _, due := m.nextRefreshCheckAt(now, registered, time.Minute); due || m.markRefreshPending(nil, a.ID, registered.RegistrationEpoch, now) != nil {
+				t.Fatal("quota exhaustion queued a static key for refresh")
+			}
+		})
+	}
+}

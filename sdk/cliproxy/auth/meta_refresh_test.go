@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -517,7 +518,8 @@ func TestSwitchFromFailedOAuthToAPIKeyClearsStaleRenewalState(t *testing.T) {
 }
 
 func TestConcurrentPrepareDoesNotOverwriteSwitchedAPIKey(t *testing.T) {
-	m := NewManager(nil, nil, nil)
+	store := &requestPrepareStore{}
+	m := NewManager(store, nil, nil)
 	ctx := context.Background()
 
 	initial := &Auth{
@@ -546,21 +548,31 @@ func TestConcurrentPrepareDoesNotOverwriteSwitchedAPIKey(t *testing.T) {
 	switched.Attributes[AttributeAuthKind] = AuthKindAPIKey
 	switched.Metadata["auth_kind"] = AuthKindAPIKey
 	switched.Metadata["access_token"] = "sk-new-static-key"
-	if _, errUpd := m.Update(ctx, switched); errUpd != nil {
+	current, errUpd := m.Update(ctx, switched)
+	if errUpd != nil {
 		t.Fatalf("Update(switch to apikey) error = %v", errUpd)
 	}
 
-	// Stale OAuth prepare finishes with a newly minted DCA key and commits via non-strict updateModePrepare.
+	// Non-strict preparation uses the returned auth for the original request.
+	// Reject a replaced Meta grant without handing that request the new key.
+	saves := store.saveCount.Load()
 	prepared := base.Clone()
 	prepared.Attributes[AttributeAPIKey] = "sk-stale-minted-dca"
 	prepared.Metadata["access_token"] = "sk-stale-minted-dca"
-	if _, errPrep := m.UpdatePreparedAuth(ctx, base, prepared); errPrep != nil {
-		t.Fatalf("UpdatePreparedAuth() error = %v", errPrep)
+	saved, errPrep := m.UpdatePreparedAuth(ctx, base, prepared)
+	if saved != nil || errPrep == nil || !strings.Contains(errPrep.Error(), "credentials changed during mint") {
+		t.Fatalf("late Meta mint returned a credential=%t, error=%v", saved != nil, errPrep)
+	}
+	if store.saveCount.Load() != saves {
+		t.Fatal("stale prepare persisted a credential")
 	}
 
 	got, ok := m.GetByID(initial.ID)
 	if !ok || got == nil {
 		t.Fatal("GetByID() missing auth")
+	}
+	if got.Generation != current.Generation || got.CredentialVersion != current.CredentialVersion {
+		t.Fatal("stale prepare published a new credential version")
 	}
 	if got.AuthKind() != AuthKindAPIKey {
 		t.Fatalf("AuthKind() = %q, want apikey", got.AuthKind())
@@ -570,6 +582,39 @@ func TestConcurrentPrepareDoesNotOverwriteSwitchedAPIKey(t *testing.T) {
 	}
 	if staleKey := got.Attributes[AttributeAPIKey]; staleKey != "" {
 		t.Fatalf("stale prepare wrote Attributes[api_key] = %q, want empty", staleKey)
+	}
+}
+
+func TestConcurrentPrepareDiscardsOAuthAfterKindOnlySwitch(t *testing.T) {
+	m := NewManager(nil, nil, nil)
+	base, errReg := m.Register(t.Context(), &Auth{
+		ID:         "prepare-kind-only.json",
+		Provider:   "kimi",
+		Status:     StatusActive,
+		Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth},
+		Metadata:   map[string]any{"access_token": "same-token"},
+	})
+	if errReg != nil {
+		t.Fatal(errReg)
+	}
+	switched := base.Clone()
+	switched.Attributes[AttributeAuthKind] = AuthKindAPIKey
+	switched.Metadata[AttributeAuthKind] = AuthKindAPIKey
+	current, errUpdate := m.Update(t.Context(), switched)
+	if errUpdate != nil {
+		t.Fatal(errUpdate)
+	}
+	prepared := base.Clone()
+	prepared.Metadata["access_token"] = "stale-token"
+	saved, errPrepare := m.UpdatePreparedAuth(t.Context(), base, prepared)
+	if errPrepare != nil {
+		t.Fatal(errPrepare)
+	}
+	live, _ := m.GetByID(base.ID)
+	for _, a := range []*Auth{saved, live} {
+		if a == nil || a.Generation != current.Generation || a.AuthKind() != AuthKindAPIKey || a.Metadata["access_token"] != "same-token" {
+			t.Fatal("stale OAuth preparation did not preserve the switched credential")
+		}
 	}
 }
 
