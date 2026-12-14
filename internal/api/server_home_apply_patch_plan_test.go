@@ -118,3 +118,51 @@ func TestHomeApplyPatchPlanCatalogOverRESP(t *testing.T) {
 		}
 	}
 }
+
+// Home publishes separate plan buckets for a single Codex executor. A bridge
+// can handle apply_patch without providing native OpenAI grammar tools.
+func TestHomePiGrammarToolsAcrossCodexPlanBuckets(t *testing.T) {
+	server := newTestServer(t)
+	server.cfg.Home.Enabled = true
+	server.cfg.Client.Codex.EnableApplyPatch = true
+	manager := server.handlers.AuthManager
+	manager.RegisterExecutor(executor.NewCodexAutoExecutor(&config.Config{}))
+	manager.RegisterExecutor(executor.NewOpenAICompatExecutor("custom", &config.Config{}))
+	engine := gin.New()
+	engine.GET("/v1/models", server.unifiedModelsHandler(nil, nil))
+	previous := home.Current()
+	home.SetCurrent(newHomeCatalogClient(t, `{
+		"codex-free":[{"id":"gpt-5.5","name":"gpt-image-2"}],
+		"codex-team":[{"id":"gpt-6.3-astra"}],
+		"codex-pro":[{"id":"gpt-6.3-astra"}],
+		"codex-plus":[{"id":"gpt-6.2-sol"}],
+		"custom":[{"id":"gpt-6.2-sol"}]
+	}`))
+	t.Cleanup(func() { home.SetCurrent(previous) })
+
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/models?client_version=pi", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("catalog status = %d, want 200", recorder.Code)
+	}
+	var response struct {
+		Models []map[string]any `json:"models"`
+	}
+	if errDecode := json.Unmarshal(recorder.Body.Bytes(), &response); errDecode != nil {
+		t.Fatal(errDecode)
+	}
+	entries := make(map[string]map[string]any)
+	for _, entry := range response.Models {
+		id, _ := entry["slug"].(string)
+		entries[id] = entry
+	}
+	for id, want := range map[string]bool{"gpt-6.3-astra": true, "gpt-6.2-sol": false, "gpt-5.5": false} {
+		entry := entries[id]
+		if got := entry["supports_openai_grammar_tools"]; got != want {
+			t.Errorf("%s native grammar = %v, want %t", id, got, want)
+		}
+		if id != "gpt-5.5" && entry["apply_patch_tool_type"] != "freeform" {
+			t.Errorf("%s lost freeform apply_patch", id)
+		}
+	}
+}
