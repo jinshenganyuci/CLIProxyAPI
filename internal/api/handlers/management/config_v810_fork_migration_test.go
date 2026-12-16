@@ -20,6 +20,9 @@ func TestV810ClientMigrationPreservesForkCredentialAndPluginSettings(t *testing.
 	gin.SetMode(gin.TestMode)
 	const baseline = `# Keep deployment settings.
 config-version: 8
+client:
+  codex:
+    extra-user-agents: [fixture_desktop]
 requests: {proxy-url: socks5h://127.0.0.1:1080}
 oauth:
   providers:
@@ -132,8 +135,11 @@ plugins:
 					t.Fatal(errReload)
 				}
 				for _, current := range []*config.Config{h.cfg, reloaded} {
-					if current.Client.Codex.OptimizeMultiAgentV2 != tc.want || current.Client.Codex.EnableApplyPatch != applyPatch || current.ForAPIKey().Client != current.Client {
+					if current.Client.Codex.OptimizeMultiAgentV2 != tc.want || current.Client.Codex.EnableApplyPatch != applyPatch || !reflect.DeepEqual(current.ForAPIKey().Client, current.Client) {
 						t.Fatal("client settings were lost or incorrectly restricted to OAuth")
+					}
+					if !reflect.DeepEqual(current.Client.Codex.ExtraUserAgents, []string{"fixture_desktop"}) {
+						t.Fatal("client migration lost the configured user agent")
 					}
 					if current.ProxyURL != cfg.ProxyURL || !reflect.DeepEqual(current.Codex, cfg.Codex) || !reflect.DeepEqual(current.CodexKey, cfg.CodexKey) {
 						t.Fatal("client migration changed credential proxy, identity or concurrency")

@@ -26,6 +26,13 @@ func codexUseSIWC(auth *cliproxyauth.Auth) bool {
 	return cliproxyauth.IsCodexUseSIWC(auth)
 }
 
+func (e *CodexExecutor) withCodexExtraUserAgents(ctx context.Context) context.Context {
+	if e == nil || e.cfg == nil {
+		return ctx
+	}
+	return cliproxyauth.WithCodexExtraUserAgentsIfUnset(ctx, e.cfg.Client.Codex.ExtraUserAgents)
+}
+
 func codexUseSIWCForRequest(ctx context.Context, auth *cliproxyauth.Auth, clientHeaders ...http.Header) bool {
 	return cliproxyauth.IsCodexUseSIWCForRequest(ctx, auth, clientHeaders...)
 }

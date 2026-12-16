@@ -25,6 +25,7 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
@@ -448,6 +449,28 @@ func isOpenAIImageExecutionOptions(opts cliproxyexecutor.Options) bool {
 	return strings.EqualFold(strings.TrimSpace(opts.SourceFormat.String()), "openai-image")
 }
 
+func (m *Manager) withCodexClientRequest(ctx context.Context, isImage bool, checkGinOnAttach bool, clientHeaders ...http.Header) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	extra, hasExtraSnapshot := codexExtraUserAgentsSnapshotFromContext(ctx)
+	attachedFromManager := false
+	if !hasExtraSnapshot {
+		if m != nil {
+			if cfg := m.runtimeConfigSnapshot(); cfg != nil {
+				extra = cfg.Client.Codex.ExtraUserAgents
+			}
+		}
+		ctx = WithCodexExtraUserAgents(ctx, extra)
+		extra, _ = codexExtraUserAgentsSnapshotFromContext(ctx)
+		attachedFromManager = true
+	}
+	if isImage {
+		return WithCodexClientRequest(ctx, true)
+	}
+	return WithCodexClientRequest(ctx, isCodexClientRequestWithExtra(ctx, extra, attachedFromManager && checkGinOnAttach, clientHeaders...))
+}
+
 func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
 	scope := m.beginInFlight("")
 	defer func() { scope.end() }()
@@ -456,7 +479,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 		return cliproxyexecutor.Response{}, errProxy
 	}
 	req, opts = cliproxysession.Enrich(req, opts)
-	ctx = WithCodexClientRequest(ctx, isOpenAIImageExecutionOptions(opts) || IsCodexClientRequest(ctx, opts.Headers))
+	ctx = m.withCodexClientRequest(ctx, isOpenAIImageExecutionOptions(opts), true, opts.Headers)
 	ctx = coreusage.CaptureIdentity(ctx)
 	ctx = contextWithInFlightScope(ctx, scope)
 	ctx = withRequestRefusedAuths(ctx)
@@ -482,6 +505,9 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 		return cliproxyexecutor.Response{}, errCont
 	}
 	if m.HomeEnabled() {
+		if codexvideo.File(ctx) != nil {
+			return cliproxyexecutor.Response{}, codexvideo.ErrUnsupported
+		}
 		resp, errHome := m.executeHome(ctx, normalized, req, opts, false)
 		if pinnedThread && errHome != nil && !isRequestStopError(errHome) {
 			return resp, claudeThreadReplayError(unwrapExecutionBoundaryError(errHome))
@@ -662,7 +688,7 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 	}
 	ctx = context.WithValue(ctx, countRequestContextKey{}, true)
 	req, opts = cliproxysession.Enrich(req, opts)
-	ctx = WithCodexClientRequest(ctx, isOpenAIImageExecutionOptions(opts) || IsCodexClientRequest(ctx, opts.Headers))
+	ctx = m.withCodexClientRequest(ctx, isOpenAIImageExecutionOptions(opts), true, opts.Headers)
 	ctx = coreusage.CaptureIdentity(ctx)
 	ctx = contextWithInFlightScope(ctx, scope)
 	ctx = withRequestRefusedAuths(ctx)
@@ -762,7 +788,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		return nil, errProxy
 	}
 	req, opts = cliproxysession.Enrich(req, opts)
-	ctx = WithCodexClientRequest(ctx, isOpenAIImageExecutionOptions(opts) || IsCodexClientRequest(ctx, opts.Headers))
+	ctx = m.withCodexClientRequest(ctx, isOpenAIImageExecutionOptions(opts), true, opts.Headers)
 	ctx = coreusage.CaptureIdentity(ctx)
 	ctx = contextWithInFlightScope(ctx, scope)
 	ctx = withRequestRefusedAuths(ctx)
@@ -1932,6 +1958,20 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 	}
 	homeAuthCount := 1
 	tried := make(map[string]struct{})
+	// Exclude incompatible credentials before scheduling. An API key must not
+	// consume a retry slot or receive a request containing a video.
+	if codexvideo.File(ctx) != nil {
+		if homeMode || len(providers) != 1 || providers[0] != "codex" {
+			return cliproxyexecutor.Response{}, codexvideo.ErrUnsupported
+		}
+		m.mu.RLock()
+		for id, candidate := range m.auths {
+			if candidate.Provider == "codex" && !SupportsCodexVideo(ctx, candidate, opts.Headers) {
+				tried[id] = struct{}{}
+			}
+		}
+		m.mu.RUnlock()
+	}
 	for authID := range requestRefusedAuthsFromContext(ctx) {
 		tried[authID] = struct{}{}
 	}
@@ -4824,6 +4864,7 @@ func (m *Manager) HttpRequest(ctx context.Context, auth *Auth, req *http.Request
 	if ctx == nil {
 		ctx = req.Context()
 	}
+	ctx = m.withCodexClientRequest(ctx, false, true, req.Header)
 	return exec.HttpRequest(m.withExecutionAuthRefresh(ctx, executionAuthRefreshOptions{}), auth, req)
 }
 
@@ -5180,7 +5221,7 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx = WithCodexClientRequest(ctx, IsCodexClientRequest(ctx))
+	ctx = m.withCodexClientRequest(ctx, false, true)
 	ctx = coreusage.CaptureIdentity(ctx)
 	id = strings.TrimSpace(id)
 	if id == "" {
