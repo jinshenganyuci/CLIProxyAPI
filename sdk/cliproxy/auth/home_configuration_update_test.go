@@ -23,11 +23,12 @@ func (d configurationUpdateHomeDispatcher) RPopAuth(context.Context, string, str
 }
 
 func TestHomeDispatchConfigurationUpdateCapabilityAndLegacyFallback(t *testing.T) {
-	const model = "gpt-6-luna"
 	for _, mode := range []string{"execute", "count", "stream"} {
 		t.Run(mode, func(t *testing.T) {
 			for _, tc := range []struct {
 				name, capability string
+				model            string
+				freePlan         bool
 				localSupport     bool
 				oauth            bool
 				wantSupport      bool
@@ -35,12 +36,19 @@ func TestHomeDispatchConfigurationUpdateCapabilityAndLegacyFallback(t *testing.T
 			}{
 				{name: "explicit true overrides local false", capability: `,"support_configuration_update":true`, wantSupport: true},
 				{name: "explicit false overrides local true", capability: `,"support_configuration_update":false`, localSupport: true},
+				{name: "explicit false overrides inherited OAuth support", capability: `,"support_configuration_update":false`, oauth: true, model: "gpt-6.3-astra"},
+				{name: "legacy inherits selected OAuth template", oauth: true, model: "gpt-6.3-astra", wantSupport: true},
 				{name: "legacy preserves selected API-key true", localSupport: true, wantSupport: true},
 				{name: "legacy preserves selected OAuth true", oauth: true, wantSupport: true},
+				{name: "legacy preserves free OAuth true", oauth: true, freePlan: true, wantSupport: true},
 				{name: "legacy unknown model fails closed", localSupport: true, modelInfoID: "unknown-home-model"},
 				{name: "legacy unbound defaults false"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					model := tc.model
+					if model == "" {
+						model = "gpt-6-luna"
+					}
 					infoID := tc.modelInfoID
 					if infoID == "" {
 						infoID = model
@@ -49,7 +57,10 @@ func TestHomeDispatchConfigurationUpdateCapabilityAndLegacyFallback(t *testing.T
 					auth.Provider = "codex"
 					auth.Attributes[AttributeSource] = "config:codex[0]"
 					if tc.oauth {
-						auth.Attributes = map[string]string{AttributeAuthKind: AuthKindOAuth, "plan_type": "free"}
+						auth.Attributes = map[string]string{AttributeAuthKind: AuthKindOAuth, "plan_type": "plus"}
+						if tc.freePlan {
+							auth.Attributes["plan_type"] = "free"
+						}
 						auth.Metadata = map[string]any{"access_token": "fake-token"}
 					}
 					manager := NewManager(nil, nil, nil)

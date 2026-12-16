@@ -3,9 +3,13 @@
 The image serves `static/management.html` at `/management.html`. It is built from:
 
 - repository: `router-for-me/Cli-Proxy-API-Management-Center`
-- tag: `v1.29.7`
-- commit: `2f5ab0eda009a91b7658c065f18a9c310cd5c192`
-- patch: `management-center-v1.29.7-credential-identity.patch`
+- tag: `v1.29.8`
+- commit: `dab02725b6e834b3a4a7235e40255c24fffc3550`
+- patch: `management-center-v1.29.8-credential-identity.patch`
+
+Management Center v1.29.8 shows Google AI Ultra's shared monthly quota, adds
+ModelGo as the first quick-fill provider, and keeps quota controls visible on
+the Kimi AI tab.
 
 Management Center v1.29.7 puts the connection and version details at the top of the System page.
 Search filters the loaded model list by ID, alias, or display name. Select a result
@@ -397,7 +401,7 @@ Rebuild the asset from a clean checkout:
 
 ```sh
 git clone https://github.com/router-for-me/Cli-Proxy-API-Management-Center.git management-center
-git -C management-center checkout --detach 2f5ab0eda009a91b7658c065f18a9c310cd5c192
+git -C management-center checkout --detach dab02725b6e834b3a4a7235e40255c24fffc3550
 git -C management-center apply ../webui/management-center-v1.29.7-credential-identity.patch
 docker run --rm -e VERSION=v1.29.7 \
   -v "$PWD/management-center:/app" -w /app oven/bun:1.4.3 \

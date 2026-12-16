@@ -93,8 +93,11 @@ func TestDevinCatalogFallbackPreservesCustomModels7318(t *testing.T) {
 	}
 
 	custom := LookupDevinModel(" CUSTOM-PRIVATE ")
-	if custom == nil || custom.ID != "custom-private" || !custom.SupportConfigurationUpdate || custom.ContextLength != 65536 {
+	if custom == nil || custom.ID != "custom-private" || custom.DisplayName != "Private custom model" || custom.OwnedBy != "private" || custom.ContextLength != 65536 {
 		t.Fatalf("custom metadata was not retained: %#v", custom)
+	}
+	if custom.SupportConfigurationUpdate {
+		t.Fatal("legacy catalog flag granted a Codex-only capability to Devin")
 	}
 	custom.Thinking.Levels[0] = "mutated"
 	if got := LookupDevinModel("devin/custom-private"); got.Thinking.Levels[0] != "low" {
@@ -149,16 +152,24 @@ func TestDevinCatalogCanceledBody7318(t *testing.T) {
 
 func TestCodexBuiltinCatalogSurvivesRemoteReplacement7318(t *testing.T) {
 	original := getModels()
-	originalURLs := modelsURLs
+	originalClient := GetCodexClientModelsJSON()
 	t.Cleanup(func() {
-		modelsURLs = originalURLs
+		if _, errRestore := codexCatalogUpdater.publish(originalClient); errRestore != nil {
+			t.Error(errRestore)
+		}
 		modelsCatalogStore.mu.Lock()
 		modelsCatalogStore.data = original
 		modelsCatalogStore.mu.Unlock()
 	})
-	payload := []byte(`{"codex-pro":[{"id":"private-codex","owned_by":"private","support_configuration_update":true}]}`)
+	// Only a matching client template can grant effort updates to a private model.
+	client := testCodexClientModel("private-codex", 1)
+	client["supports_reasoning_effort_updates"] = true
+	if _, errClient := codexCatalogUpdater.publish(testCodexClientCatalog(t, client)); errClient != nil {
+		t.Fatal(errClient)
+	}
+	payload := []byte(`{"codex-pro":[{"id":"private-codex","owned_by":"private","support_configuration_update":false}]}`)
 	// A provider refresh cannot remove the fork's built-in image definitions.
-	if errLoad := loadModelsFromBytes(payload, "test-private-catalog"); errLoad != nil {
+	if _, errLoad := publishCatalogBytes(payload); errLoad != nil {
 		t.Fatal(errLoad)
 	}
 	models := GetCodexProModels()
