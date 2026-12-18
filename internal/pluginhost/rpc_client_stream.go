@@ -15,7 +15,11 @@ func (a *rpcPluginAdapter) ExecuteStream(ctx context.Context, req pluginapi.Exec
 	if a == nil || a.host == nil || a.host.streams == nil {
 		return pluginapi.ExecutorStreamResponse{}, fmt.Errorf("plugin stream bridge is unavailable")
 	}
-	streamID, chunks, cleanupStream := a.host.streams.openWithMeasurements(ctx, a.id, a.instance, helps.PluginUsageMeasurementCollectorFromContext(ctx))
+	var gate *streamGate
+	if a.UsesV2() {
+		gate = newStreamGate()
+	}
+	streamID, chunks, cleanupStream := a.host.streams.openGated(ctx, a.id, a.instance, helps.PluginUsageMeasurementCollectorFromContext(ctx), gate)
 	callbackID, closeCallback := a.openHostCallbackContext(ctx)
 	cleanup := combinedCleanup(cleanupStream, closeCallback)
 	if callbackID == "" {
@@ -23,6 +27,11 @@ func (a *rpcPluginAdapter) ExecuteStream(ctx context.Context, req pluginapi.Exec
 		return pluginapi.ExecutorStreamResponse{}, fmt.Errorf("plugin stream callback instance is closed")
 	}
 	if !a.host.addCallbackCleanup(callbackID, func() {
+		// closeForCaller removes the stream before instance cleanup can wake
+		// a v2 callback that is waiting for the ASYNC reply.
+		if gate != nil {
+			gate.Abort()
+		}
 		_ = a.host.streams.closeForCaller(a.id, a.instance, streamID, errors.New("plugin executor callback scope closed"), nil)
 	}) {
 		cleanup()
@@ -38,7 +47,13 @@ func (a *rpcPluginAdapter) ExecuteStream(ctx context.Context, req pluginapi.Exec
 		cleanup()
 		return pluginapi.ExecutorStreamResponse{}, errCall
 	}
-	if len(resp.Chunks) > 0 {
+	if gate != nil && resp.async {
+		if err := gate.Activate(); err != nil {
+			cleanup()
+			return pluginapi.ExecutorStreamResponse{}, err
+		}
+	}
+	if len(resp.Chunks) > 0 || gate != nil && !resp.async {
 		cleanup()
 		out := make(chan pluginapi.ExecutorStreamChunk, len(resp.Chunks))
 		for _, chunk := range resp.Chunks {
