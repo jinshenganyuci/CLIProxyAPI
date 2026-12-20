@@ -41,8 +41,11 @@ func TestUpgrade736InteractionsDevinFilteringIsProviderScoped(t *testing.T) {
 				if choice.Exists() == tc.devin {
 					t.Errorf("tool choice present = %v, want %v", choice.Exists(), !tc.devin)
 				}
-				if !tc.devin && choice.Get("name").String() != "mcp__codex_app__automation_update" {
-					t.Errorf("tool choice lost namespace-qualified name: %s", choice.Raw)
+				if !tc.devin {
+					allowed := choice.Get("allowed_tools")
+					if allowed.Get("mode").String() != "any" || allowed.Get("tools.0").String() != "mcp__codex_app__automation_update" {
+						t.Errorf("tool choice lost namespace-qualified name: %s", choice.Raw)
+					}
 				}
 				wantExec := "Runs a command, returning output or a session ID for ongoing interaction."
 				wantStdin := "Writes characters to an existing unified exec session and returns recent output."

@@ -230,7 +230,7 @@ func TestV827PreFirstTokenDeliveryFailureCancelsBootstrapAndReleasesLease(t *tes
 				if err != nil {
 					t.Fatal(err)
 				}
-				registry.GetGlobalRegistry().RegisterClient(id, auth.Provider, []*registry.ModelInfo{{ID: model}})
+				registry.GetGlobalRegistry().RegisterClient(id, auth.Provider, []*registry.ModelInfo{{ID: model, Type: registry.OpenAIImageModelType}})
 				t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
 				for range 9 {
 					release, errAcquire := manager.AcquireCredentialConcurrency(ctx, auth)

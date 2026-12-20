@@ -1069,10 +1069,12 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	if errPromptCache != nil {
 		return nil, errPromptCache
 	}
-	if inputItems != nil {
-		helps.SanitizeCodexInputItemIDsDocWithItems(doc, inputItems)
-	} else if !isCompat {
-		helps.SanitizeCodexInputItemIDsDoc(doc)
+	if !isCompat {
+		if inputItems != nil {
+			helps.SanitizeCodexInputItemIDsDocWithItems(doc, inputItems)
+		} else {
+			helps.SanitizeCodexInputItemIDsDoc(doc)
+		}
 	}
 	// Retain explicit clearing intent before SIWC removes empty instructions.
 	// The outbound body still follows SIWC cleanup; only inheritance keeps the value.

@@ -148,8 +148,12 @@ func TestUpgrade736GeminiInteractionsPreservesDevinSpecificToolsOnWire(t *testin
 					t.Errorf("upstream tool %q description=%q, want %q", name, desc, want)
 				}
 			}
-			if name := ojson.GetBytes(got.body, "generation_config.tool_choice.name").String(); name != "mcp__codex_app__automation_update" {
-				t.Errorf("tool_choice name = %q, want retained qualified automation tool", name)
+			choice := ojson.GetBytes(got.body, "generation_config.tool_choice.allowed_tools")
+			if mode := choice.Get("mode").String(); mode != "any" {
+				t.Errorf("tool_choice mode = %q, want any", mode)
+			}
+			if name := choice.Get("tools.0").String(); name != "mcp__codex_app__automation_update" {
+				t.Errorf("tool_choice tool = %q, want retained qualified automation tool", name)
 			}
 			if tools["exec_command"].Get("parameters.properties.cmd.type").String() != "string" {
 				t.Error("exec_command schema was changed")

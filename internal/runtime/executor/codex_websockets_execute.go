@@ -134,10 +134,12 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	if errPromptCache != nil {
 		return resp, errPromptCache
 	}
-	if inputItems != nil {
-		helps.SanitizeCodexInputItemIDsDocWithItems(doc, inputItems)
-	} else if !isCompat {
-		helps.SanitizeCodexInputItemIDsDoc(doc)
+	if !isCompat {
+		if inputItems != nil {
+			helps.SanitizeCodexInputItemIDsDocWithItems(doc, inputItems)
+		} else {
+			helps.SanitizeCodexInputItemIDsDoc(doc)
+		}
 	}
 	if useSIWC {
 		applyCodexSIWCWebsocketBodyRulesDoc(doc, hasExplicitInstructions, cliproxyexecutor.Options{KeepTopLevelEffort: thinking.HasThinkingSuffix(req.Model)})

@@ -592,9 +592,22 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 	}
 	ensureWebSearchToolForHistoryDoc(doc, opts.Headers)
 	inputItems, _ := sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDoc(ctx, "codex executor", doc, isCompat, resolveResponsesSignatureTargetModel(baseModel, req, opts), baseURL)
+	hadAgentMessage := false
+	for _, item := range inputItems {
+		if item.Get("type").String() == "agent_message" {
+			hadAgentMessage = true
+			break
+		}
+	}
 	normalizeCodexParallelToolCallsDoc(doc, opts.Headers)
 	helps.NormalizeCodexToolSchemasDoc(doc)
 	optimizeMultiAgentV2 := helps.OptimizeCodexMultiAgentV2RequestForAuthDoc(doc, ctx, opts.Headers, e.cfg, auth, isCompat)
+	if hadAgentMessage {
+		// Multi-agent v2 rewrites compatible agent_message items into message items.
+		// Normalize IDs against the rewritten input rather than stale parsed items.
+		helps.SanitizeCodexInputItemIDsDoc(doc)
+		inputItems = nil
+	}
 
 	helps.StripCodexSessionInstructionMarker(doc, from)
 	url := strings.TrimSuffix(baseURL, "/") + "/responses/compact"

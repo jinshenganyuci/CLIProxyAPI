@@ -49,7 +49,15 @@ func convertInteractionsRequestToGemini(modelName string, inputRawJSON []byte, s
 	copyInteractionsResponseModalitiesDoc(outDoc, root)
 	copyInteractionsToolsDoc(outDoc, root)
 	copyInteractionsToolChoiceDoc(outDoc, root)
-	translatorcommon.RestrictGeminiBuiltinToolsDoc(outDoc, "tools", "toolConfig.functionCallingConfig")
+	// allowed_tools is already applied by copyInteractionsToolChoiceDoc, including
+	// whitelisted Gemini built-ins. The generic restriction helper only understands
+	// functionDeclarations and would incorrectly remove a mixed google_search +
+	// function selection after that filtering.
+	toolChoice := translatorcommon.FindInteractionsToolChoice(root)
+	allowedToolsChoice := toolChoice.IsObject() && firstExistingPath(toolChoice, []string{"allowed_tools", "allowedTools"}).IsObject()
+	if !allowedToolsChoice {
+		translatorcommon.RestrictGeminiBuiltinToolsDoc(outDoc, "tools", "toolConfig.functionCallingConfig")
+	}
 	copyInteractionsServiceTierDoc(outDoc, root)
 	contentItems := translatorcommon.NewRawArrayItems(root.Get("input.#").Int())
 	errInput := appendInteractionsInput(&contentItems, root.Get("input"))
@@ -439,6 +447,8 @@ func copyGeminiToolsToInteractionsDoc(outDoc *ojson.Doc, root ojson.Result) {
 		}
 		if gs := firstExistingPath(tool, []string{"googleSearch", "google_search"}); gs.Exists() {
 			appendBuiltin("google_search", gs)
+		} else if typ := strings.ToLower(strings.TrimSpace(tool.Get("type").String())); typ == "google_search" || typ == "web_search" || typ == "googlesearch" {
+			appendBuiltin("google_search", ojson.Result{})
 		}
 		if name := tool.Get("name"); name.Exists() {
 			normalizedItems = append(normalizedItems, buildInteractionsFunctionToolFromGemini(tool))

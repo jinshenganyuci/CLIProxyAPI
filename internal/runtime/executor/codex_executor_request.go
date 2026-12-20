@@ -180,7 +180,38 @@ type codexIdentityReplacement struct {
 	confused string
 }
 
-func (e *CodexExecutor) cacheHelper(ctx context.Context, from sdktranslator.Format, url string, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, userPayload []byte, rawJSON []byte, headerSets ...http.Header) (*http.Request, []byte, []byte, codexIdentityConfuseState, error) {
+func (e *CodexExecutor) cacheHelper(ctx context.Context, from sdktranslator.Format, url string, args ...any) (*http.Request, []byte, []byte, codexIdentityConfuseState, error) {
+	var auth *cliproxyauth.Auth
+	var req cliproxyexecutor.Request
+	var userPayload, rawJSON []byte
+	var headerSets []http.Header
+	toHeaders := func(v any) []http.Header {
+		switch h := v.(type) {
+		case http.Header:
+			return []http.Header{h}
+		case []http.Header:
+			return h
+		default:
+			return nil
+		}
+	}
+	if len(args) >= 4 {
+		if candidate, ok := args[1].(cliproxyexecutor.Request); ok {
+			auth, _ = args[0].(*cliproxyauth.Auth)
+			req = candidate
+			userPayload, _ = args[2].([]byte)
+			rawJSON, _ = args[3].([]byte)
+			if len(args) >= 5 {
+				headerSets = toHeaders(args[4])
+			}
+		}
+	}
+	if req.Model == "" && len(args) >= 4 {
+		req, _ = args[0].(cliproxyexecutor.Request)
+		userPayload, _ = args[1].([]byte)
+		rawJSON, _ = args[2].([]byte)
+		headerSets = toHeaders(args[3])
+	}
 	return e.cacheHelperDoc(ctx, from, url, auth, req, userPayload, ojson.NewDoc(rawJSON), headerSets...)
 }
 
@@ -260,12 +291,14 @@ func (e *CodexExecutor) cacheHelperDocWithInputItems(ctx context.Context, from s
 	if cacheID != "" {
 		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", cacheID)
 	}
-	// Compatible providers own their replay item IDs. v8.1.32 supplies parsed input items so
-	// only replay-safe IDs are sanitized when encrypted reasoning has been transformed.
-	if inputItems != nil {
-		helps.SanitizeCodexInputItemIDsDocWithItems(doc, inputItems)
-	} else if !e.resolveCodexModelIsCompat(auth, req, thinking.ParseSuffix(req.Model).ModelName) {
-		helps.SanitizeCodexInputItemIDsDoc(doc)
+	// Compatible providers own their replay item IDs. Preserve them even when parsed
+	// input items are available.
+	if !e.resolveCodexModelIsCompat(auth, req, thinking.ParseSuffix(req.Model).ModelName) {
+		if inputItems != nil {
+			helps.SanitizeCodexInputItemIDsDocWithItems(doc, inputItems)
+		} else {
+			helps.SanitizeCodexInputItemIDsDoc(doc)
+		}
 	}
 	// Preserve the final client-visible payload before identity transport mapping.
 	helps.FinalizePayloadDoc(ctx, doc)
@@ -892,7 +925,11 @@ func applyCodexCloakingHeaders(headers http.Header, cfg *config.Config, auth *cl
 	if headers == nil || cfg == nil || isCodexCloakingDisabled(cfg, auth) {
 		return
 	}
-	headers.Set("User-Agent", codexUserAgent)
+	userAgent := codexUserAgent
+	if configured, _ := codexHeaderDefaults(cfg, auth); configured != "" {
+		userAgent = configured
+	}
+	headers.Set("User-Agent", userAgent)
 	headers.Set("Originator", codexOriginator)
 }
 
@@ -1216,4 +1253,9 @@ func codexImageGenerationToolModel(body []byte) string {
 		}
 	}
 	return codexDefaultImageToolModel
+}
+
+func (e *CodexExecutor) cacheHelperCompat(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, userPayload []byte, rawJSON []byte, headers http.Header) (*http.Request, []byte, error) {
+	httpReq, body, _, _, err := e.cacheHelper(ctx, from, url, nil, req, userPayload, rawJSON, headers)
+	return httpReq, body, err
 }
