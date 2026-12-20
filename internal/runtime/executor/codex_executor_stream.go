@@ -123,15 +123,18 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	if errReplay != nil {
 		return nil, errReplay
 	}
-	sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(ctx, "codex executor", doc, isCompat, targetModel, baseURL)
+	inputItems, _ := sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDoc(ctx, "codex executor", doc, isCompat, targetModel, baseURL)
 
 	sessionInstructions, errSession := helps.PrepareCodexSessionInstructions(ctx, doc, req, opts, nil, nil, codexCompactionSummaryFromContext(ctx))
 	if errSession != nil {
 		return nil, errSession
 	}
+	if sessionInstructions.Managed() {
+		inputItems = nil
+	}
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
 	var identityState codexIdentityConfuseState
-	httpReq, body, upstreamBody, identityState, err := e.cacheHelperDoc(ctx, from, url, auth, req, originalPayloadSource, doc, opts.Headers)
+	httpReq, body, upstreamBody, identityState, err := e.cacheHelperDocWithInputItems(ctx, from, url, auth, req, originalPayloadSource, doc, inputItems, opts.Headers)
 	if err != nil {
 		return nil, err
 	}

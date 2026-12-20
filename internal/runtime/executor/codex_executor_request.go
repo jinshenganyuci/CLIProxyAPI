@@ -202,7 +202,8 @@ func normalizeCodexHTTPOptionsDoc(doc *ojson.Doc, stream bool) {
 
 func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, doc *ojson.Doc, headers http.Header) (string, error) {
 	isChat := sourceFormatEqual(from, sdktranslator.FormatOpenAI)
-	if sourceFormatEqual(from, sdktranslator.FormatClaude) {
+	isClaude := sourceFormatEqual(from, sdktranslator.FormatClaude)
+	if isClaude {
 		modelName := ""
 		if doc != nil {
 			modelName = strings.TrimSpace(doc.Get("model").String())
@@ -217,9 +218,10 @@ func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req clip
 		if ok && cached.ID != "" {
 			return cached.ID, nil
 		}
-	} else if isChat || sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
+	}
+	if isChat || isClaude || sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
 		key := ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key").String()
-		if isChat {
+		if isChat || isClaude {
 			key = strings.TrimSpace(key)
 		}
 		if key != "" {
@@ -228,6 +230,11 @@ func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req clip
 	}
 	if sessionID := helps.ProviderSessionUUID("codex", req.Metadata); sessionID != "" {
 		return sessionID, nil
+	}
+	if isChat || isClaude {
+		if sessionID := helps.CodexHeaderSessionUUID(ctx, req.Metadata); sessionID != "" {
+			return sessionID, nil
+		}
 	}
 	if isChat {
 		if apiKey := strings.TrimSpace(helps.APIKeyFromContext(ctx)); apiKey != "" {
@@ -238,6 +245,10 @@ func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req clip
 }
 
 func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.Format, url string, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, userPayload []byte, doc *ojson.Doc, headerSets ...http.Header) (*http.Request, []byte, []byte, codexIdentityConfuseState, error) {
+	return e.cacheHelperDocWithInputItems(ctx, from, url, auth, req, userPayload, doc, nil, headerSets...)
+}
+
+func (e *CodexExecutor) cacheHelperDocWithInputItems(ctx context.Context, from sdktranslator.Format, url string, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, userPayload []byte, doc *ojson.Doc, inputItems []ojson.Result, headerSets ...http.Header) (*http.Request, []byte, []byte, codexIdentityConfuseState, error) {
 	var headers http.Header
 	if len(headerSets) > 0 {
 		headers = headerSets[0]
@@ -249,8 +260,11 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 	if cacheID != "" {
 		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", cacheID)
 	}
-	// Compatible providers own their replay item IDs.
-	if !e.resolveCodexModelIsCompat(auth, req, thinking.ParseSuffix(req.Model).ModelName) {
+	// Compatible providers own their replay item IDs. v8.1.32 supplies parsed input items so
+	// only replay-safe IDs are sanitized when encrypted reasoning has been transformed.
+	if inputItems != nil {
+		helps.SanitizeCodexInputItemIDsDocWithItems(doc, inputItems)
+	} else if !e.resolveCodexModelIsCompat(auth, req, thinking.ParseSuffix(req.Model).ModelName) {
 		helps.SanitizeCodexInputItemIDsDoc(doc)
 	}
 	// Preserve the final client-visible payload before identity transport mapping.

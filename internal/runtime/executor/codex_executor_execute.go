@@ -249,15 +249,18 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 	if errReplay != nil {
 		return resp, errReplay
 	}
-	sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(ctx, "codex executor", doc, isCompat, targetModel, baseURL)
+	inputItems, _ := sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDoc(ctx, "codex executor", doc, isCompat, targetModel, baseURL)
 
 	sessionInstructions, errSession := helps.PrepareCodexSessionInstructions(ctx, doc, req, opts, nil, nil, isCompactionSummary)
 	if errSession != nil {
 		return resp, errSession
 	}
+	if sessionInstructions.Managed() {
+		inputItems = nil
+	}
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
 	var identityState codexIdentityConfuseState
-	httpReq, body, upstreamBody, identityState, err := e.cacheHelperDoc(ctx, from, url, auth, req, originalPayloadSource, doc, opts.Headers)
+	httpReq, body, upstreamBody, identityState, err := e.cacheHelperDocWithInputItems(ctx, from, url, auth, req, originalPayloadSource, doc, inputItems, opts.Headers)
 	if err != nil {
 		return resp, err
 	}
@@ -588,7 +591,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 		applyCodexSIWCCompactBodyRulesDoc(doc, hasExplicitInstructions, cliproxyexecutor.Options{KeepTopLevelEffort: thinking.HasThinkingSuffix(req.Model)})
 	}
 	ensureWebSearchToolForHistoryDoc(doc, opts.Headers)
-	sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(ctx, "codex executor", doc, isCompat, resolveResponsesSignatureTargetModel(baseModel, req, opts), baseURL)
+	inputItems, _ := sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDoc(ctx, "codex executor", doc, isCompat, resolveResponsesSignatureTargetModel(baseModel, req, opts), baseURL)
 	normalizeCodexParallelToolCallsDoc(doc, opts.Headers)
 	helps.NormalizeCodexToolSchemasDoc(doc)
 	optimizeMultiAgentV2 := helps.OptimizeCodexMultiAgentV2RequestForAuthDoc(doc, ctx, opts.Headers, e.cfg, auth, isCompat)
@@ -596,7 +599,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 	helps.StripCodexSessionInstructionMarker(doc, from)
 	url := strings.TrimSuffix(baseURL, "/") + "/responses/compact"
 	var identityState codexIdentityConfuseState
-	httpReq, body, upstreamBody, identityState, err := e.cacheHelperDoc(ctx, from, url, auth, req, originalPayloadSource, doc, opts.Headers)
+	httpReq, body, upstreamBody, identityState, err := e.cacheHelperDocWithInputItems(ctx, from, url, auth, req, originalPayloadSource, doc, inputItems, opts.Headers)
 	if err != nil {
 		return resp, err
 	}
