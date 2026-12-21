@@ -211,7 +211,7 @@ func (m *Manager) updatePersistedMetadata(ctx context.Context, id string, prepar
 	if credentialChanged {
 		if !updated.Disabled && updated.Status != StatusDisabled && (updated.RejectedAccessToken == "" || authAccessToken(updated) != updated.RejectedAccessToken) {
 			var clearedAuthGrantRetry bool
-			cooldownStateChanged, clearedAuthGrantRetry = recoverAuthAfterCredentialUpdate(latest, updated, now, updateModeReplace)
+			cooldownStateChanged, clearedAuthGrantRetry = m.recoverAuthAfterCredentialUpdate(latest, updated, now, updateModeReplace)
 			if latest.Quota.Exceeded && latest.Quota.Reason == "credential_quota" && latest.Quota.NextRecoverAt.After(now) {
 				updated.Unavailable = latest.Unavailable
 				if clearedAuthGrantRetry {
@@ -232,6 +232,7 @@ func (m *Manager) updatePersistedMetadata(ctx context.Context, id string, prepar
 			}
 		}
 	}
+	preserveAuthRecoveryWatermarks(updated, latest)
 	updated.Generation = latest.Generation + 1
 	updated.UpdatedAt = now
 	m.auths[id] = updated.Clone()

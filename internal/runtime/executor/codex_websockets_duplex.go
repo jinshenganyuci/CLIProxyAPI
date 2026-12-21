@@ -1426,7 +1426,12 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				credentialFailure := errors.As(terminalErr, &status) && (status.StatusCode() == http.StatusUnauthorized || status.StatusCode() == http.StatusForbidden || status.StatusCode() == http.StatusTooManyRequests)
 				if isInitialResponse || credentialFailure {
 					if !isInitialResponse {
-						if !send(cliproxyexecutor.StreamChunk{Payload: applyCodexIdentityExposeResponsePayload(payload, eventPrepared.identityState)}) {
+						// Keep the payload and error paired so downstream can handle quota
+						// replay without forwarding a duplicate terminal frame.
+						if !send(cliproxyexecutor.StreamChunk{
+							Payload:             applyCodexIdentityExposeResponsePayload(payload, eventPrepared.identityState),
+							PairedTerminalError: true,
+						}) {
 							return
 						}
 					}

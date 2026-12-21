@@ -123,7 +123,12 @@ func TestCodexDuplexLaterCredentialFailure(t *testing.T) {
 							input <- core.WebsocketInput{Payload: []byte(`{"type":"response.create","input":[]}`)}
 						}
 						if event == kind {
+							if !chunk.PairedTerminalError {
+								t.Error("credential failure payload lacks its terminal error marker")
+							}
 							payloadSeen = true
+						} else if chunk.PairedTerminalError {
+							t.Errorf("non-error event %q marked as a terminal error pair", event)
 						}
 					}
 					if !payloadSeen || !terminalSeen {

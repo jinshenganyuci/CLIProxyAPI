@@ -300,6 +300,7 @@ func (m *Manager) registerLocked(ctx context.Context, auth *Auth, releaseMutatio
 		auth.CopilotCatalog = nil
 	}
 	auth.RegistrationEpoch = m.authEpochs[auth.ID]
+	resetAuthExecutionSeqWatermarks(auth)
 	auth.antigravitySuppressionOwner = m.AntigravitySuppressionOwnerID()
 	if strings.EqualFold(auth.Provider, "antigravity") {
 		auth.antigravityEnumRegistrationID = newAntigravityEnumRegistrationID()
@@ -693,6 +694,7 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 	}
 	cooldownStateChanged := false
 	now := time.Now()
+	preserveAuthRecoveryWatermarks(auth, existing)
 	if !existing.Disabled && existing.Status != StatusDisabled && !auth.Disabled && auth.Status != StatusDisabled {
 		if isFileSnapshot {
 			auth.ModelStates = cloneModelStates(existing.ModelStates)
@@ -740,7 +742,7 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 			applyPreservedRenewalState(existing, auth, mode, now)
 			if auth.RejectedAccessToken == "" || authAccessToken(auth) != auth.RejectedAccessToken {
 				var recovered bool
-				recovered, clearedAuthGrantRetry = recoverAuthAfterCredentialUpdate(existing, auth, now, mode)
+				recovered, clearedAuthGrantRetry = m.recoverAuthAfterCredentialUpdate(existing, auth, now, mode)
 				cooldownStateChanged = recovered || cooldownStateChanged
 			}
 		} else {
@@ -753,6 +755,22 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 		devinQuotaRestored := mode == updateModeRefresh && ApplyDevinQuotaRestoration(auth, existing, now)
 		if devinQuotaRestored {
 			cooldownStateChanged = true
+			if restoreSeq := m.currentExecutionSeq(); restoreSeq > 0 {
+				if existing.Quota.Exceeded && existing.Quota.Reason == "credential_quota" && existing.Quota.NextRecoverAt.After(now) {
+					if restoreSeq > auth.quotaResetSeq {
+						auth.quotaResetSeq = restoreSeq
+					}
+				} else {
+					for model, state := range auth.ModelStates {
+						if state == nil {
+							continue
+						}
+						if existingState := existing.ModelStates[model]; existingState != nil && existingState.Quota.Exceeded && !state.Quota.Exceeded && restoreSeq > state.quotaResetSeq {
+							state.quotaResetSeq = restoreSeq
+						}
+					}
+				}
+			}
 		} else if existing.Quota.Exceeded && existing.Quota.Reason == "credential_quota" && existing.Quota.NextRecoverAt.After(now) {
 			auth.Unavailable = existing.Unavailable
 			if clearedAuthGrantRetry {
@@ -840,15 +858,34 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 			if reconcileReenabledAuthState(auth, existing, now) {
 				cooldownStateChanged = true
 			}
+			if reenableSeq := m.currentExecutionSeq(); reenableSeq > 0 {
+				if !auth.Unavailable && auth.Status != StatusError && reenableSeq > auth.availabilityRecoveredSeq {
+					auth.availabilityRecoveredSeq = reenableSeq
+				}
+				for model, state := range auth.ModelStates {
+					if state == nil || state.Status == StatusDisabled || state.Unavailable {
+						continue
+					}
+					if existingState := existing.ModelStates[model]; existingState != nil && existingState.Status == StatusDisabled && reenableSeq > state.availabilityRecoveredSeq {
+						state.availabilityRecoveredSeq = reenableSeq
+					}
+				}
+			}
 		}
 	}
+	preserveAuthRecoveryWatermarks(auth, existing)
 	auth.UpdatedAt = now
 	cooldownStateChanged = m.migrateAuthAliasModelStatesLocked(auth, nil, now, false) || cooldownStateChanged
 	seedInitialForceCooldownDeadlines(auth)
 	if auth.Disabled || auth.Status == StatusDisabled {
 		cooldownStateChanged = clearCooldownStateForAuth(auth, now) || cooldownStateChanged
 	} else if m.cooldownDisabledForAuth(auth) {
-		cooldownStateChanged = clearDisabledCooldownStateForAuth(auth, now) || cooldownStateChanged
+		if clearDisabledCooldownStateForAuth(auth, now) {
+			cooldownStateChanged = true
+			if seq := m.currentExecutionSeq(); seq > auth.availabilityRecoveredSeq {
+				auth.availabilityRecoveredSeq = seq
+			}
+		}
 	} else if m.devinModelLevelCoolingEnabled() {
 		cooldownStateChanged = RescopeDevinCredentialQuotaForModelCooling(auth, now) || cooldownStateChanged
 	}

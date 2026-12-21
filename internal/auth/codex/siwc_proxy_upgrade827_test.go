@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
 
@@ -67,6 +68,82 @@ func TestUpgrade827SIWCRefreshKeepsProxyAndDeviceIsolation(t *testing.T) {
 				if got.err != nil || got.data == nil || got.data.AccessToken != got.access || got.data.DeviceID != got.device {
 					t.Fatalf("SIWC refresh used another route/device: error=%v", got.err)
 				}
+			}
+		})
+	}
+}
+
+func TestSIWCForcedRefreshCannotJoinPendingGrantAcrossRoutesOrDevices(t *testing.T) {
+	for _, test := range []struct {
+		name, proxy, device string
+	}{
+		{name: "different_proxy", proxy: "http://proxy-b.invalid:8080", device: "device-a"},
+		{name: "different_device", proxy: "http://proxy-a.invalid:8080", device: "device-b"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			journal := &memoryRefreshJournal{}
+			owner := NewCodexAuthWithProxyURL(nil, "http://proxy-a.invalid:8080")
+			other := NewCodexAuthWithProxyURL(nil, test.proxy)
+			owner.SetRefreshJournal(journal)
+			other.SetRefreshJournal(journal)
+
+			started := make(chan struct{})
+			release := make(chan struct{})
+			releaseOwner := sync.OnceFunc(func() { close(release) })
+			var workers sync.WaitGroup
+			t.Cleanup(func() { releaseOwner(); workers.Wait() })
+			owner.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				close(started)
+				<-release
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Request:    req,
+					Body:       io.NopCloser(strings.NewReader(`{"access_token":"access-a","refresh_token":"rotated","scope":"chatgpt.tokens.use.direct","expires_in":3600}`)),
+				}, nil
+			})
+			var otherCalls atomic.Int32
+			other.httpClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+				otherCalls.Add(1)
+				return nil, errors.New("unexpected second refresh request")
+			})
+			type result struct {
+				data *CodexSIWCTokenData
+				err  error
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			ctx = baseauth.WithSkipRefreshReadiness(ctx)
+			refresh := func(auth *CodexAuth, device string) <-chan result {
+				done := make(chan result, 1)
+				workers.Add(1)
+				go func() {
+					defer workers.Done()
+					data, err := auth.RefreshSIWCTokens(ctx, t.Name(), "same-client", device)
+					done <- result{data, err}
+				}()
+				return done
+			}
+			first := refresh(owner, "device-a")
+			select {
+			case <-started:
+			case got := <-first:
+				t.Fatalf("owner returned before transport: %v", got.err)
+			case <-ctx.Done():
+				t.Fatal("owner did not reach the transport")
+			}
+			select {
+			case got := <-refresh(other, test.device):
+				if got.data != nil || !IsRefreshOutcomeUnknown(got.err) || otherCalls.Load() != 0 {
+					t.Fatalf("pending refresh grant crossed route or device: error=%v second egress calls=%d", got.err, otherCalls.Load())
+				}
+			case <-ctx.Done():
+				t.Fatal("different route or device joined the pending refresh")
+			}
+			releaseOwner()
+			got := <-first
+			if got.err != nil || got.data == nil || got.data.DeviceID != "device-a" {
+				t.Fatalf("owner refresh failed or returned the wrong device: %v", got.err)
 			}
 		})
 	}

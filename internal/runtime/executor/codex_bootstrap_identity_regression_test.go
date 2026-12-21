@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/MoeForge/moego/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gorilla/websocket"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -98,6 +98,27 @@ func TestCodexBootstrapCredentialIdentityErrorBudget(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestCodexHTTPBootstrapAccountQuotaRestoresClientIdentity(t *testing.T) {
+	server, captured := codexBootstrapIdentityServer(t, "http", func(session string) []string {
+		return []string{fmt.Sprintf(`{"type":"response.failed","response":{"error":{"type":"insufficient_quota","code":"credit_balance_exhausted","session_id":%q}}}`, session)}
+	})
+	defer server.Close()
+	result, err := codexExecuteBootstrapIdentity(t, "http", server.URL)
+	if result != nil || err == nil {
+		t.Fatalf("bootstrap account quota error was not returned: result=%v err=%v", result, err)
+	}
+	if mapped := <-captured; mapped == "" || mapped == "client-session" {
+		t.Fatalf("upstream session was not mapped: %q", mapped)
+	}
+	if got := ojson.Get(err.Error(), "error.session_id").String(); got != "client-session" {
+		t.Fatalf("error session ID = %q, want client-session: %v", got, err)
+	}
+	scoped, ok := err.(interface{ IsCredentialScoped() bool })
+	if statusCodeFromTestError(t, err) != http.StatusTooManyRequests || !ok || !scoped.IsCredentialScoped() {
+		t.Errorf("expected credential-scoped quota error: %v", err)
 	}
 }
 
