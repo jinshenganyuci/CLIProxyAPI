@@ -100,3 +100,28 @@ func TestSessionAffinityDefaultsForMissingAndAliasedRouting(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionAffinityDefaultsLegacySave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("port: 8317\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.RequestRetry = 2
+	if err = SaveConfigPreserveComments(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if raw, errRead := os.ReadFile(path); errRead != nil || bytes.Contains(raw, []byte("routing:")) {
+		t.Fatal("legacy save inserted routing defaults", errRead)
+	}
+	cfg.Routing.SessionAffinity = false
+	if err = SaveConfigPreserveComments(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, errLoad := LoadConfig(path); errLoad != nil || loaded.Routing.SessionAffinity {
+		t.Fatal("legacy save lost explicit opt-out", errLoad)
+	}
+}

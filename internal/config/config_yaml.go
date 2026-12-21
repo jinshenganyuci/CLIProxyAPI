@@ -575,6 +575,17 @@ func isKnownDefaultValue(path []string, node *yaml.Node) bool {
 		}
 	}
 
+	// An unrelated legacy API save must not materialize the new routing
+	// defaults. An explicit opt-out is meaningful even if it is the only key.
+	if len(path) == 2 && path[0] == "routing" && path[1] == "session-affinity" && node != nil && node.Tag == "!!bool" {
+		return node.Value == "true"
+	}
+	if len(path) == 1 && path[0] == "routing" && node != nil && node.Kind == yaml.MappingNode {
+		if i := findMapKeyIndex(node, "session-affinity"); i >= 0 && node.Content[i+1].Value == "false" {
+			return false
+		}
+	}
+
 	// Credential weights and retry overrides are pointer-backed: zero is explicit.
 	if len(path) > 0 && (path[len(path)-1] == "weight" || path[len(path)-1] == "request-retry") && node != nil && node.Kind == yaml.ScalarNode && node.Tag == "!!int" {
 		return false
@@ -640,6 +651,10 @@ func isKnownDefaultValue(path []string, node *yaml.Node) bool {
 			return node.Value == DefaultPanelGitHubRepository
 		case "plugins.dir":
 			return node.Value == "plugins"
+		case "routing.session-affinity-ttl":
+			return node.Value == defaultSessionAffinityTTL
+		case "routing.session-affinity-rebind-on":
+			return node.Value == defaultSessionAffinityRebindOn
 		case "routing.strategy":
 			return node.Value == "round-robin"
 		}
