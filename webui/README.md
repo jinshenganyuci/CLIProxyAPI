@@ -38,6 +38,10 @@ applies those values in a one-time configuration upgrade. Users can then disable
 affinity, change the lifetime, or select another rebind condition. Saves from
 the visual editor and routing board preserve the migration marker at
 `routing.session-affinity-defaults-version`.
+The visual editor validates changed binding lifetimes using Go duration syntax.
+Leave the field blank to use the default. Quota mode can rebind a session
+after model failures or permanent credential loss as well as quota and
+authentication failures.
 
 The v8.0.59.2 fork adds dashboard byte statistics through the authenticated v8
 `/observability/traffic` and `/observability/traffic/keys` endpoints. Container
@@ -382,9 +386,11 @@ A 412 stops the operation without an automatic retry. Credential changes complet
 before a later configuration failure remain explicitly reported as applied; this is
 not a transaction across credentials and configuration. Routing edits also verify
 ordered key identities, including per-key proxy settings, before applying priority
-or weight changes. Reordered compatible keys and equal API keys with different
-proxies cannot silently receive each other's changes. Fresh unrelated pool and
-concurrency settings remain intact.
+or weight changes. A concurrent change to a gateway setting, API-key priority,
+or weight being edited stops the configuration save unless the saved value
+already matches the requested value. Reordered compatible keys and equal API keys
+with different proxies cannot silently receive each other's changes. Fresh
+unrelated pool and concurrency settings remain intact.
 
 The v8.0.49+ per-group/per-key `connection-pool` settings and
 `client.claude.show-codex-commentary` can be edited in source YAML. Ordinary visual,
@@ -422,7 +428,7 @@ sha256sum static/management.html
 The expected SHA-256 for this source snapshot is shown below.
 
 ```text
-853889b71b3ef65215a88ddb990140744ce0ac8f9dd7c83949b414755f67fd0b
+99469fe6364e5a1384fb04585be6d84b50f71e6c78c861bd454ce5ff53b52c3c
 ```
 
 The Docker image sets `MANAGEMENT_STATIC_IMMUTABLE=true` so the upstream panel
