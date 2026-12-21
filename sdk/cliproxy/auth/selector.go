@@ -2985,13 +2985,18 @@ func unboundKeepaliveError() *Error {
 }
 
 func isAntigravityPromptCacheKeepalive(provider string, auths []*Auth, opts cliproxyexecutor.Options) bool {
+	marked := isAntigravityKeepaliveMarked(opts.Metadata)
+	p := canonicalSchedulingProvider(provider)
+	if !marked && p != "antigravity" && p != "mixed" {
+		return false
+	}
 	if !cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest) {
 		return false
 	}
-	if isAntigravityKeepaliveMarked(opts.Metadata) {
+	if marked || p == "antigravity" {
 		return true
 	}
-	_, isAG := antigravityAffinityProviders(provider, auths)
+	_, isAG := antigravityAffinityProviders(p, auths)
 	return isAG
 }
 
@@ -2999,18 +3004,12 @@ func isAntigravityKeepaliveResult(res Result) bool {
 	if isAntigravityKeepaliveMarked(res.Options.Metadata) {
 		return true
 	}
-	if !cliproxysession.IsAntigravityPromptCacheKeepalivePayload(res.Options.OriginalRequest) {
-		return false
+	p := canonicalSchedulingProvider(res.Provider)
+	if p == "" || p == "mixed" {
+		raw, _ := res.Options.Metadata[cliproxyexecutor.SessionAffinityProviderMetadataKey].(string)
+		p = canonicalSchedulingProvider(raw)
 	}
-	if p := canonicalSchedulingProvider(res.Provider); p != "" && p != "mixed" {
-		return p == "antigravity"
-	}
-	if res.Options.Metadata != nil {
-		if raw, ok := res.Options.Metadata[cliproxyexecutor.SessionAffinityProviderMetadataKey].(string); ok {
-			return canonicalSchedulingProvider(raw) == "antigravity"
-		}
-	}
-	return false
+	return p == "antigravity" && cliproxysession.IsAntigravityPromptCacheKeepalivePayload(res.Options.OriginalRequest)
 }
 
 func isCrossAccountFailoverMetadata(meta map[string]any) bool {
