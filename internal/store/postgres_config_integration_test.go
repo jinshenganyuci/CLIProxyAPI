@@ -69,7 +69,7 @@ func TestPostgresConcurrentConfigBootstrapAndCAS(t *testing.T) {
 	if errLegacy != nil || legacyVersion == nil || string(legacyVersion.data) != legacy {
 		t.Fatalf("read legacy snapshot: %v", errLegacy)
 	}
-	upgraded, errSync := b.syncConfigFromDatabase(ctx, "")
+	upgraded, errSync := b.syncConfigFromDatabase(ctx, "", config.PrepareConfigBytesForUploadWithOptional)
 	if errSync != nil || upgraded.ServerID == "" {
 		t.Fatalf("upgrade existing legacy config: %v", errSync)
 	}
@@ -79,7 +79,7 @@ func TestPostgresConcurrentConfigBootstrapAndCAS(t *testing.T) {
 	if written, errInsert := a.writeConfigVersion(ctx, nil, version.data); errInsert != nil || written != nil {
 		t.Fatalf("stale first insert: %v, %v", written != nil, errInsert)
 	}
-	converged, errSync := a.syncConfigFromDatabase(ctx, "")
+	converged, errSync := a.syncConfigFromDatabase(ctx, "", config.PrepareConfigBytesForUploadWithOptional)
 	if errSync != nil || converged.SourceHash != upgraded.SourceHash || converged.ServerID != upgraded.ServerID {
 		t.Fatalf("sync winner: %v", errSync)
 	}
@@ -119,7 +119,7 @@ func TestPostgresConfigRejectsUTF16BeforePublish(t *testing.T) {
 	}
 	const encodingError = "PostgreSQL TEXT requires UTF-8 config without NUL bytes"
 	writeSeedTestFile(t, store.ConfigPath(), string(encoded))
-	if _, errSeed := store.syncConfigFromDatabase(ctx, ""); errSeed == nil || !strings.Contains(errSeed.Error(), encodingError) {
+	if _, errSeed := store.syncConfigFromDatabase(ctx, "", config.PrepareConfigBytesForUploadWithOptional); errSeed == nil || !strings.Contains(errSeed.Error(), encodingError) {
 		t.Fatalf("UTF-16 seed error = %v", errSeed)
 	}
 	if version, errRead := store.readConfigVersion(ctx); errRead != nil || version != nil {
@@ -127,7 +127,7 @@ func TestPostgresConfigRejectsUTF16BeforePublish(t *testing.T) {
 	}
 
 	writeSeedTestFile(t, store.ConfigPath(), input)
-	if _, errSeed := store.syncConfigFromDatabase(ctx, ""); errSeed != nil {
+	if _, errSeed := store.syncConfigFromDatabase(ctx, "", config.PrepareConfigBytesForUploadWithOptional); errSeed != nil {
 		t.Fatal(errSeed)
 	}
 	writeSeedTestFile(t, store.ConfigPath(), string(encoded))

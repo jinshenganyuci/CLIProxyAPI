@@ -885,12 +885,15 @@ type RoutingConfig struct {
 	// LCP compaction matching requires at least 2 shared trailing turns; clients whose
 	// compaction replaces all earlier turns with a summary should send X-Session-ID (or
 	// another explicit session ID), or affinity starts a new binding at every compaction.
-	// Automatic failover is always enabled when bound auth becomes unavailable.
-	SessionAffinity bool `yaml:"session-affinity,omitempty" json:"session-affinity,omitempty"`
+	// Failover depends on SessionAffinityRebindOn. The server defaults to sticky sessions.
+	SessionAffinity bool `yaml:"session-affinity" json:"session-affinity"`
 
 	// SessionAffinityTTL specifies how long session-to-auth bindings are retained.
-	// Default: 1h. Accepts duration strings like "30m", "1h", "2h30m".
+	// Default: 336h. Accepts duration strings like "30m", "1h", "2h30m".
 	SessionAffinityTTL string `yaml:"session-affinity-ttl,omitempty" json:"session-affinity-ttl,omitempty"`
+
+	// SessionAffinityDefaultsVersion records the last applied one-time server migration.
+	SessionAffinityDefaultsVersion int `yaml:"session-affinity-defaults-version,omitempty" json:"session-affinity-defaults-version,omitempty"`
 
 	// SessionAffinitySubagents controls whether subagents (child sessions with parent references)
 	// inherit and bind to the parent's upstream credential across all providers (Claude, Codex,
@@ -902,8 +905,8 @@ type RoutingConfig struct {
 	// SessionAffinityRebindOn controls which credential failures rebind an established session
 	// to the failover credential.
 	// Supported values:
-	//   - "any" (default): any credential-attributed failure unbinds and rebinds on failover.
-	//   - "quota": transient errors (408, 5xx, empty stream, buffer limit) fail over for that
+	//   - "any": any credential-attributed failure unbinds and rebinds on failover.
+	//   - "quota" (default): transient errors (408, 5xx, empty stream, buffer limit) fail over for that
 	//     request only while keeping the session bound to its original credential; quota and
 	//     auth errors (429, 401/402/403, 404/model support, invalid_grant) rebind as normal.
 	//   - "never": never move or fail over an established session to another credential;

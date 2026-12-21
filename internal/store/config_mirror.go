@@ -23,6 +23,8 @@ type remoteConfigVersion struct {
 // A nil result with no error means the remote write lost its precondition.
 type writeRemoteConfig func(context.Context, *remoteConfigVersion, []byte) (*remoteConfigVersion, error)
 
+type prepareBootstrapConfig func(data []byte, optional bool) ([]byte, error)
+
 // remoteConfigMirror tracks the version this instance can safely replace. The
 // owning store holds its mutex across synchronization and publication.
 type remoteConfigMirror struct {
@@ -50,7 +52,7 @@ func (m *remoteConfigMirror) persist(ctx context.Context, path string, optional 
 
 // sync never publishes a speculative rewrite to the local mirror. A rejected
 // remote CAS must use the winner's exact bytes as the next input.
-func (m *remoteConfigMirror) sync(ctx context.Context, path, example string, optional bool,
+func (m *remoteConfigMirror) sync(ctx context.Context, path, example string, optional bool, prepare prepareBootstrapConfig,
 	read func(context.Context) (*remoteConfigVersion, error), write writeRemoteConfig,
 ) (*config.Config, error) {
 	local, errLocal := readLocalConfigSnapshot(path)
@@ -77,7 +79,7 @@ func (m *remoteConfigMirror) sync(ctx context.Context, path, example string, opt
 		} else {
 			data = remote.data
 		}
-		prepared, errPrepare := config.PrepareConfigBytesForUploadWithOptional(data, optional)
+		prepared, errPrepare := prepare(data, optional)
 		if errPrepare != nil {
 			return nil, fmt.Errorf("prepare config for upload: %w", errPrepare)
 		}

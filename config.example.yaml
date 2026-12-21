@@ -224,13 +224,15 @@ routing:
   # LCP compaction matching requires at least 2 shared trailing turns; clients whose
   # compaction replaces all earlier turns with a summary should send X-Session-ID (or
   # another explicit session ID), or affinity starts a new binding at every compaction.
-  # Automatic failover is always enabled when bound auth becomes unavailable.
+  # Failover depends on session-affinity-rebind-on.
   # An established binding outranks credential priority: once a session is bound, that
   # credential is kept even if a higher-priority credential recovers. Credential priority
   # still decides cold bindings, requests without a session, and post-failover rebinding.
-  session-affinity: false # default: false
-  # How long session-to-auth bindings are retained. Default: 1h
-  session-affinity-ttl: "1h"
+  session-affinity: true # default: true
+  # How long session-to-auth bindings are retained. Default: 336h (14 days)
+  session-affinity-ttl: "336h"
+  # Keep this marker when editing. Unmarked files receive the new settings once at startup.
+  session-affinity-defaults-version: 1
   # When true (default), subagents (child sessions with parent references) inherit and bind
   # to the parent's upstream credential across all providers (Claude, Codex, Antigravity, Gemini),
   # for the same model, maximizing Prompt/KV Cache reuse and minimizing TTFT.
@@ -243,14 +245,14 @@ routing:
   # Ignored when routing.session-affinity is false.
   session-affinity-subagents: true
   # Controls which credential failures rebind an established session to the failover credential:
-  #   - "any" (default): any credential-attributed failure unbinds and rebinds on failover.
-  #   - "quota": transient errors (408, 5xx, empty stream, buffer limit) fail over for that
+  #   - "any": any credential-attributed failure unbinds and rebinds on failover.
+  #   - "quota" (default): transient errors (408, 5xx, empty stream, buffer limit) fail over for that
   #     request only while keeping the session bound to its original credential; quota and auth
   #     errors (429, 401/402/403, 404/model support, invalid_grant) rebind as normal.
   #   - "never": never move or fail over an established session to another credential;
   #     keep the binding and return the error (or retry the same credential) instead.
   # Ignored when routing.session-affinity is false.
-  session-affinity-rebind-on: "any"
+  session-affinity-rebind-on: "quota"
   # Models that always use the "never" rebind policy regardless of session-affinity-rebind-on.
   # Unlisted models keep the global session-affinity-rebind-on policy. Matching ignores case
   # and thinking suffixes (e.g. "claude-fable-5-2(high)" matches "claude-fable-5-2").

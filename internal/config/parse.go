@@ -67,6 +67,7 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 
 	var cfg Config
 	// Keep defaults aligned with LoadConfigOptional.
+	cfg.Routing.SessionAffinity = true
 	cfg.Host = "" // Default empty: binds to all interfaces (IPv4 + IPv6)
 	cfg.LoggingToFile = false
 	cfg.LogsMaxTotalSizeMB = 0
@@ -95,6 +96,13 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 			return &startupConfig{cfg: standbyConfig()}, nil
 		}
 		return nil, fmt.Errorf("parse config payload: %w", err)
+	}
+
+	if strings.TrimSpace(cfg.Routing.SessionAffinityTTL) == "" {
+		cfg.Routing.SessionAffinityTTL = defaultSessionAffinityTTL
+	}
+	if strings.TrimSpace(cfg.Routing.SessionAffinityRebindOn) == "" {
+		cfg.Routing.SessionAffinityRebindOn = defaultSessionAffinityRebindOn
 	}
 
 	if errValidate := validateTrustedProxies(cfg.TrustedProxies); errValidate != nil {

@@ -46,13 +46,13 @@ func TestRemoteConfigSharedMirrorSeed(t *testing.T) {
 			}
 			var winner *config.Config
 			attempts := 0
-			loaded, errSync := first.sync(ctx, path, example, false, read, func(ctx context.Context, expected *remoteConfigVersion, data []byte) (*remoteConfigVersion, error) {
+			loaded, errSync := first.sync(ctx, path, example, false, config.PrepareConfigBytesForUploadWithOptional, read, func(ctx context.Context, expected *remoteConfigVersion, data []byte) (*remoteConfigVersion, error) {
 				attempts++
 				if attempts != 1 || expected != nil {
 					t.Fatal("expected one seed attempt against the missing remote")
 				}
 				var errPeer error
-				winner, errPeer = second.sync(ctx, path, example, false, read, write)
+				winner, errPeer = second.sync(ctx, path, example, false, config.PrepareConfigBytesForUploadWithOptional, read, write)
 				if errPeer != nil {
 					t.Fatal(errPeer)
 				}
@@ -102,7 +102,7 @@ func TestRemoteConfigPreparationRejectsUnsafeDocumentsBeforeWriting(t *testing.T
 			read := func(context.Context) (*remoteConfigVersion, error) {
 				return &remoteConfigVersion{data: []byte(tc.raw)}, nil
 			}
-			if _, err := mirror.sync(context.Background(), path, "", false, read, write); err == nil || !strings.Contains(err.Error(), tc.reason) {
+			if _, err := mirror.sync(context.Background(), path, "", false, config.PrepareConfigBytesForUploadWithOptional, read, write); err == nil || !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("sync did not reject unsafe remote bytes: %v", err)
 			}
 			if got := readSeedTestFile(t, path); string(got) != mirrorTestInitial || mirror.baseline != nil {

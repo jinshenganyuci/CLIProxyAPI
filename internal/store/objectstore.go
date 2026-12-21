@@ -158,13 +158,22 @@ func (s *ObjectTokenStore) Bootstrap(ctx context.Context, exampleConfigPath stri
 
 // BootstrapConfig synchronizes the workspace and returns the winning config snapshot.
 func (s *ObjectTokenStore) BootstrapConfig(ctx context.Context, exampleConfigPath string) (*config.Config, error) {
+	return s.bootstrapConfig(ctx, exampleConfigPath, config.PrepareConfigBytesForUploadWithOptional)
+}
+
+// BootstrapServerConfig applies server startup migrations to the winning config snapshot.
+func (s *ObjectTokenStore) BootstrapServerConfig(ctx context.Context, exampleConfigPath string) (*config.Config, error) {
+	return s.bootstrapConfig(ctx, exampleConfigPath, config.PrepareServerConfigBytesForUploadWithOptional)
+}
+
+func (s *ObjectTokenStore) bootstrapConfig(ctx context.Context, exampleConfigPath string, prepare prepareBootstrapConfig) (*config.Config, error) {
 	if s == nil {
 		return nil, fmt.Errorf("object store: not initialized")
 	}
 	if errEnsure := s.ensureBucket(ctx); errEnsure != nil {
 		return nil, errEnsure
 	}
-	cfg, errConfig := s.syncConfigFromBucket(ctx, exampleConfigPath)
+	cfg, errConfig := s.syncConfigFromBucket(ctx, exampleConfigPath, prepare)
 	if errConfig != nil {
 		return nil, errConfig
 	}
@@ -392,10 +401,10 @@ func (s *ObjectTokenStore) ensureBucket(ctx context.Context) error {
 	return nil
 }
 
-func (s *ObjectTokenStore) syncConfigFromBucket(ctx context.Context, example string) (*config.Config, error) {
+func (s *ObjectTokenStore) syncConfigFromBucket(ctx context.Context, example string, prepare prepareBootstrapConfig) (*config.Config, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cfg, errSync := s.configMirror.sync(ctx, s.configPath, example, s.cfg.OptionalConfig, s.readConfigVersion, s.writeConfigVersion)
+	cfg, errSync := s.configMirror.sync(ctx, s.configPath, example, s.cfg.OptionalConfig, prepare, s.readConfigVersion, s.writeConfigVersion)
 	if errSync != nil {
 		return nil, fmt.Errorf("object store: synchronize config: %w", errSync)
 	}

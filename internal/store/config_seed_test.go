@@ -161,7 +161,7 @@ func TestObjectTokenStoreSeedHashesPlaintextManagementSecret(t *testing.T) {
 	configPath := filepath.Join(dir, "objectstore", "config", "config.yaml")
 	objectStore, readUploads := newSeedTestObjectStore(t, configPath)
 
-	if _, errSync := objectStore.syncConfigFromBucket(context.Background(), examplePath); errSync != nil {
+	if _, errSync := objectStore.syncConfigFromBucket(context.Background(), examplePath, config.PrepareConfigBytesForUploadWithOptional); errSync != nil {
 		t.Fatalf("syncConfigFromBucket() error = %v", errSync)
 	}
 	uploads := readUploads()
@@ -178,7 +178,7 @@ func TestObjectTokenStoreSeedUploadsSettledConfigUnchanged(t *testing.T) {
 			writeSeedTestFile(t, configPath, original)
 			objectStore, readUploads := newSeedTestObjectStore(t, configPath)
 
-			if _, errSync := objectStore.syncConfigFromBucket(context.Background(), ""); errSync != nil {
+			if _, errSync := objectStore.syncConfigFromBucket(context.Background(), "", config.PrepareConfigBytesForUploadWithOptional); errSync != nil {
 				t.Fatalf("syncConfigFromBucket() error = %v", errSync)
 			}
 			if uploads := readUploads(); len(uploads) != 1 || string(uploads[0]) != original {
@@ -201,7 +201,7 @@ func TestObjectTokenStoreSeedRefusesConfigThatKeepsPlaintextSecret(t *testing.T)
 			objectStore, readUploads := newSeedTestObjectStore(t, configPath)
 
 			for attempt := 1; attempt <= 2; attempt++ {
-				if _, errSync := objectStore.syncConfigFromBucket(context.Background(), ""); errSync == nil {
+				if _, errSync := objectStore.syncConfigFromBucket(context.Background(), "", config.PrepareConfigBytesForUploadWithOptional); errSync == nil {
 					t.Fatalf("attempt %d: syncConfigFromBucket() succeeded, want bootstrap to fail", attempt)
 				}
 			}
@@ -314,7 +314,7 @@ func TestPostgresStoreSeedHashesPlaintextManagementSecret(t *testing.T) {
 	writeSeedTestFile(t, configPath, seedTestPlaintextConfig("management"))
 	postgresStore, database := newSeedTestPostgresStore(t, configPath)
 
-	if _, errSync := postgresStore.syncConfigFromDatabase(context.Background(), ""); errSync != nil {
+	if _, errSync := postgresStore.syncConfigFromDatabase(context.Background(), "", config.PrepareConfigBytesForUploadWithOptional); errSync != nil {
 		t.Fatalf("syncConfigFromDatabase() error = %v", errSync)
 	}
 	upserts := database.recordedUpserts()
@@ -331,7 +331,7 @@ func TestPostgresStoreSeedUploadsSettledConfigUnchanged(t *testing.T) {
 			writeSeedTestFile(t, configPath, original)
 			postgresStore, database := newSeedTestPostgresStore(t, configPath)
 
-			if _, errSync := postgresStore.syncConfigFromDatabase(context.Background(), ""); errSync != nil {
+			if _, errSync := postgresStore.syncConfigFromDatabase(context.Background(), "", config.PrepareConfigBytesForUploadWithOptional); errSync != nil {
 				t.Fatalf("syncConfigFromDatabase() error = %v", errSync)
 			}
 			if upserts := database.recordedUpserts(); len(upserts) != 1 || upserts[0] != original {
@@ -354,7 +354,7 @@ func TestPostgresStoreSeedRefusesConfigThatKeepsPlaintextSecret(t *testing.T) {
 			postgresStore, database := newSeedTestPostgresStore(t, configPath)
 
 			for attempt := 1; attempt <= 2; attempt++ {
-				if _, errSync := postgresStore.syncConfigFromDatabase(context.Background(), ""); errSync == nil {
+				if _, errSync := postgresStore.syncConfigFromDatabase(context.Background(), "", config.PrepareConfigBytesForUploadWithOptional); errSync == nil {
 					t.Fatalf("attempt %d: syncConfigFromDatabase() succeeded, want bootstrap to fail", attempt)
 				}
 			}
@@ -398,7 +398,7 @@ func TestPostgresOptionalConfigStandsByWithoutUploading(t *testing.T) {
 	writeSeedTestFile(t, path, "port: [\n")
 	store, database := newSeedTestPostgresStore(t, path)
 	store.cfg.OptionalConfig = true
-	cfg, errSync := store.syncConfigFromDatabase(context.Background(), "")
+	cfg, errSync := store.syncConfigFromDatabase(context.Background(), "", config.PrepareConfigBytesForUploadWithOptional)
 	if errSync != nil || cfg.ServerID != "" || cfg.SourceHash != "" {
 		t.Fatalf("invalid config did not enter standby: %v", errSync)
 	}

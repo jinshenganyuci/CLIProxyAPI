@@ -59,7 +59,7 @@ func TestUpgrade830ObjectConfigSeedHTTPAndRestart(t *testing.T) {
 	const activeSecret = "upgrade830-active-fixture"
 	const obsoleteSecret = "upgrade830-obsolete-fixture"
 	writeSeedTestFile(t, configPath, fmt.Sprintf("# operator note\nport: 8317\nremote-management:\n  secret-key: %s\nmanagement:\n  secret-key: %s\n", obsoleteSecret, activeSecret))
-	created, errSync := objectStore.syncConfigFromBucket(t.Context(), "")
+	created, errSync := objectStore.syncConfigFromBucket(t.Context(), "", config.PrepareConfigBytesForUploadWithOptional)
 	if errSync != nil {
 		t.Fatal(errSync)
 	}
@@ -83,7 +83,7 @@ func TestUpgrade830ObjectConfigSeedHTTPAndRestart(t *testing.T) {
 		t.Fatal("startup load did not reuse the server ID in the uploaded seed")
 	}
 	writeSeedTestFile(t, configPath, "port: 9999\n")
-	restarted, errRestart := objectStore.syncConfigFromBucket(t.Context(), "")
+	restarted, errRestart := objectStore.syncConfigFromBucket(t.Context(), "", config.PrepareConfigBytesForUploadWithOptional)
 	if errRestart != nil {
 		t.Fatal(errRestart)
 	}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/MoeForge/moego/json"
@@ -188,6 +189,7 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_config", "message": err.Error()})
 		return
 	}
+	preserveV8SessionAffinityDefaultsVersion(root, before)
 	if !yamlRequest && c.Request.Method != http.MethodDelete {
 		preserveV8TURNSecrets(root, before)
 	}
@@ -355,6 +357,35 @@ func splitEntityTagList(field string) []string {
 		}
 	}
 	return append(parts, field[start:])
+}
+
+// A management replacement can reset routing settings, while migration history
+// must survive so startup does not apply the session affinity defaults again.
+func preserveV8SessionAffinityDefaultsVersion(root, before *yaml.Node) {
+	const key = "session-affinity-defaults-version"
+	previous := configV8Node(before, []string{"routing", key})
+	var version int
+	if previous == nil || previous.Decode(&version) != nil || version < 1 {
+		return
+	}
+	routing := configV8Node(root, []string{"routing"})
+	if routing == nil {
+		routing = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "routing"}, routing)
+	} else if routing.Kind == yaml.ScalarNode && routing.ShortTag() == "!!null" {
+		routing.Kind, routing.Tag, routing.Style, routing.Value = yaml.MappingNode, "!!map", 0, ""
+	} else if routing.Kind != yaml.MappingNode {
+		return
+	}
+	marker := configV8Node(routing, []string{key})
+	if marker == nil {
+		routing.Content = append(routing.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, cloneConfigV8Node(previous))
+		return
+	}
+	var requested int
+	if marker.Decode(&requested) == nil && requested < version {
+		marker.Kind, marker.Tag, marker.Style, marker.Value = yaml.ScalarNode, "!!int", 0, strconv.Itoa(version)
+	}
 }
 
 var v8ICEServersPath = []string{"oauth", "providers", "codex", "live-media-relay", "ice-servers"}

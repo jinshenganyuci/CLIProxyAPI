@@ -40,6 +40,15 @@ func (s *GitTokenStore) SetOptionalConfig(optional bool) {
 // rewrites. A losing candidate never touches the worktree; synchronize again to
 // get the winner instead of restoring over any user edits.
 func (s *GitTokenStore) BootstrapConfig(ctx context.Context, example string) (*config.Config, error) {
+	return s.bootstrapConfig(ctx, example, config.PrepareConfigBytesForUploadWithOptional)
+}
+
+// BootstrapServerConfig applies server startup migrations to the winning config snapshot.
+func (s *GitTokenStore) BootstrapServerConfig(ctx context.Context, example string) (*config.Config, error) {
+	return s.bootstrapConfig(ctx, example, config.PrepareServerConfigBytesForUploadWithOptional)
+}
+
+func (s *GitTokenStore) bootstrapConfig(ctx context.Context, example string, prepare prepareBootstrapConfig) (*config.Config, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -72,7 +81,7 @@ func (s *GitTokenStore) BootstrapConfig(ctx context.Context, example string) (*c
 		if errRead != nil {
 			return nil, errRead
 		}
-		prepared, errPrepare := config.PrepareConfigBytesForUploadWithOptional(data, s.optionalConfig)
+		prepared, errPrepare := prepare(data, s.optionalConfig)
 		if errPrepare != nil {
 			return nil, errPrepare
 		}

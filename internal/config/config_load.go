@@ -37,7 +37,7 @@ func PrepareConfigFileForUpload(configFile string) error {
 // directly, not a later read. A nil slice with no error means optional standby
 // and must not be uploaded. A required rewrite on a read-only file is an error.
 func PrepareConfigFileForUploadWithOptional(configFile string, optional bool) ([]byte, error) {
-	_, snapshot, err := loadConfigFile(configFile, optional, true, nil)
+	_, snapshot, err := loadConfigFile(configFile, optional, true, false, nil)
 	return snapshot, err
 }
 
@@ -45,7 +45,14 @@ func PrepareConfigFileForUploadWithOptional(configFile string, optional bool) ([
 // for missing files, directories, empty input and YAML decoding failures. A
 // valid read-only config can use a process-local generated server identity.
 func LoadConfigOptional(configFile string, optional bool) (*Config, error) {
-	cfg, _, err := loadConfigFile(configFile, optional, false, nil)
+	cfg, _, err := loadConfigFile(configFile, optional, false, false, nil)
+	return cfg, err
+}
+
+// LoadServerConfigOptional upgrades unmarked routing preferences once, under
+// the same lock as the server identity and management secret rewrites.
+func LoadServerConfigOptional(configFile string, optional bool) (*Config, error) {
+	cfg, _, err := loadConfigFile(configFile, optional, false, true, nil)
 	return cfg, err
 }
 
@@ -53,11 +60,11 @@ func LoadConfigOptional(configFile string, optional bool) (*Config, error) {
 // The source precedes any normalization writes performed by the loader.
 func LoadConfigWithSource(configFile string) (*Config, []byte, error) {
 	var source []byte
-	cfg, _, err := loadConfigFile(configFile, false, false, &source)
+	cfg, _, err := loadConfigFile(configFile, false, false, false, &source)
 	return cfg, source, err
 }
 
-func loadConfigFile(configFile string, optional, forUpload bool, source *[]byte) (cfg *Config, snapshot []byte, err error) {
+func loadConfigFile(configFile string, optional, forUpload, server bool, source *[]byte) (cfg *Config, snapshot []byte, err error) {
 	err = withConfigFile(configFile, configWriteIfPossible, func(file *lockedConfigFile) error {
 		data := file.snapshot.data
 		if source != nil {
@@ -70,6 +77,16 @@ func loadConfigFile(configFile string, optional, forUpload bool, source *[]byte)
 		cfg = parsed.cfg
 		if len(parsed.docs) == 0 {
 			return nil
+		}
+		if server && needsSessionAffinityMigration(cfg, optional) {
+			data, parsed, errParse = migrateSessionAffinity(data, parsed)
+			if errParse != nil {
+				return errParse
+			}
+			cfg = parsed.cfg
+			if file.writeError != nil && isConfigReadOnly(file.writeError) {
+				log.Warn("read-only configuration: session affinity defaults applied in memory only; persist routing.session-affinity-defaults-version: 1 with your settings to retain later edits")
+			}
 		}
 		generated := cfg.ServerID == ""
 		if generated {
@@ -118,9 +135,25 @@ func loadConfigFile(configFile string, optional, forUpload bool, source *[]byte)
 // PrepareConfigBytesForUploadWithOptional validates and rewrites remote or template
 // bytes without changing any file. A nil result and no error means optional standby.
 func PrepareConfigBytesForUploadWithOptional(data []byte, optional bool) ([]byte, error) {
+	return prepareConfigBytesForUpload(data, optional, false)
+}
+
+// PrepareServerConfigBytesForUploadWithOptional includes the one-time affinity
+// migration in the snapshot used by remote stores' startup transactions.
+func PrepareServerConfigBytesForUploadWithOptional(data []byte, optional bool) ([]byte, error) {
+	return prepareConfigBytesForUpload(data, optional, true)
+}
+
+func prepareConfigBytesForUpload(data []byte, optional, server bool) ([]byte, error) {
 	parsed, errParse := validateStartupConfig(data, optional)
 	if errParse != nil || len(parsed.docs) == 0 {
 		return nil, errParse
+	}
+	if server && needsSessionAffinityMigration(parsed.cfg, optional) {
+		data, parsed, errParse = migrateSessionAffinity(data, parsed)
+		if errParse != nil {
+			return nil, errParse
+		}
 	}
 	if parsed.cfg.ServerID == "" {
 		parsed.cfg.ServerID, errParse = newServerID()
@@ -142,6 +175,12 @@ func IsPreparedConfigFromSeed(seed, prepared []byte) bool {
 	// Cleanup can remove a malformed legacy key that would block upload.
 	if _, malformed := inspectConfigSecrets(original.docs); malformed {
 		return false
+	}
+	if needsSessionAffinityMigration(original.cfg, false) && winner.cfg.Routing.SessionAffinityDefaultsVersion == sessionAffinityDefaultsVersion {
+		seed, original, errSeed = migrateSessionAffinity(seed, original)
+		if errSeed != nil {
+			return false
+		}
 	}
 	id := original.cfg.ServerID
 	if id == "" {

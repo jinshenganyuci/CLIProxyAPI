@@ -359,6 +359,22 @@ func run() (exitStatus int) {
 		isCloudDeploy = true
 	}
 
+	commandMode := vertexImport != "" || siwcBind != "" || antigravityLogin || codexLogin || codexDeviceLogin || claudeLogin || kimiLogin || kimiAILogin || xaiLogin || copilotLogin || devinLogin || metaLogin || googleUltraLogin
+	startServer := !commandMode && (!tuiMode || standalone)
+	loadLocal := config.LoadConfigOptional
+	if startServer {
+		loadLocal = config.LoadServerConfigOptional
+	}
+	bootstrap := func(backend interface {
+		BootstrapConfig(context.Context, string) (*config.Config, error)
+		BootstrapServerConfig(context.Context, string) (*config.Config, error)
+	}, example string) (*config.Config, error) {
+		if startServer {
+			return backend.BootstrapServerConfig(context.Background(), example)
+		}
+		return backend.BootstrapConfig(context.Background(), example)
+	}
+
 	// Determine and load the configuration file.
 	// Prefer the Postgres store when configured, otherwise fallback to git or local files.
 	var configFilePath string
@@ -484,7 +500,7 @@ func run() (exitStatus int) {
 		}
 		examplePath := filepath.Join(wd, "config.example.yaml")
 		configFilePath = pgStoreInst.ConfigPath()
-		cfg, err = pgStoreInst.BootstrapConfig(context.Background(), examplePath)
+		cfg, err = bootstrap(pgStoreInst, examplePath)
 		if err != nil {
 			log.Errorf("failed to bootstrap postgres-backed config: %v", err)
 			return 1
@@ -553,7 +569,7 @@ func run() (exitStatus int) {
 		}
 		examplePath := filepath.Join(wd, "config.example.yaml")
 		configFilePath = objectStoreInst.ConfigPath()
-		cfg, err = objectStoreInst.BootstrapConfig(context.Background(), examplePath)
+		cfg, err = bootstrap(objectStoreInst, examplePath)
 		if err != nil {
 			log.Errorf("failed to bootstrap object-backed config: %v", err)
 			return 1
@@ -574,7 +590,7 @@ func run() (exitStatus int) {
 		gitStoreInst.SetBaseDir(authDir)
 		gitStoreInst.SetOptionalConfig(isCloudDeploy)
 		examplePath := filepath.Join(wd, "config.example.yaml")
-		cfg, err = gitStoreInst.BootstrapConfig(context.Background(), examplePath)
+		cfg, err = bootstrap(gitStoreInst, examplePath)
 		if err != nil {
 			log.Errorf("failed to bootstrap git-backed config: %v", err)
 			return 1
@@ -584,7 +600,7 @@ func run() (exitStatus int) {
 		log.Infof("git-backed token store enabled, repository path: %s", gitStoreRoot)
 	} else if configPath != "" {
 		configFilePath = configPath
-		cfg, err = config.LoadConfigOptional(configPath, isCloudDeploy)
+		cfg, err = loadLocal(configPath, isCloudDeploy)
 	} else {
 		wd, err = os.Getwd()
 		if err != nil {
@@ -592,7 +608,7 @@ func run() (exitStatus int) {
 			return 1
 		}
 		configFilePath = filepath.Join(wd, "config.yaml")
-		cfg, err = config.LoadConfigOptional(configFilePath, isCloudDeploy)
+		cfg, err = loadLocal(configFilePath, isCloudDeploy)
 	}
 	if err != nil {
 		log.Errorf("failed to load config: %v", err)
@@ -642,7 +658,6 @@ func run() (exitStatus int) {
 		ProxyURL:     loginProxyURL,
 	}
 
-	commandMode := vertexImport != "" || siwcBind != "" || antigravityLogin || codexLogin || codexDeviceLogin || claudeLogin || kimiLogin || kimiAILogin || xaiLogin || copilotLogin || devinLogin || metaLogin || googleUltraLogin
 	cloudConfigMissing := isCloudDeploy && !configFileExists
 	homeMode := configLoadedFromHome || (cfg != nil && cfg.Home.Enabled)
 	exampleAPIKeySafeMode := shouldEnableExampleAPIKeySafeMode(cfg, commandMode, tuiMode, standalone, cloudConfigMissing, homeMode)

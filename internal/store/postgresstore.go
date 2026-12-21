@@ -197,10 +197,19 @@ func (s *PostgresStore) Bootstrap(ctx context.Context, exampleConfigPath string)
 
 // BootstrapConfig synchronizes the workspace and returns the winning config snapshot.
 func (s *PostgresStore) BootstrapConfig(ctx context.Context, exampleConfigPath string) (*config.Config, error) {
+	return s.bootstrapConfig(ctx, exampleConfigPath, config.PrepareConfigBytesForUploadWithOptional)
+}
+
+// BootstrapServerConfig applies server startup migrations to the winning config snapshot.
+func (s *PostgresStore) BootstrapServerConfig(ctx context.Context, exampleConfigPath string) (*config.Config, error) {
+	return s.bootstrapConfig(ctx, exampleConfigPath, config.PrepareServerConfigBytesForUploadWithOptional)
+}
+
+func (s *PostgresStore) bootstrapConfig(ctx context.Context, exampleConfigPath string, prepare prepareBootstrapConfig) (*config.Config, error) {
 	if errEnsure := s.EnsureSchema(ctx); errEnsure != nil {
 		return nil, errEnsure
 	}
-	cfg, errConfig := s.syncConfigFromDatabase(ctx, exampleConfigPath)
+	cfg, errConfig := s.syncConfigFromDatabase(ctx, exampleConfigPath, prepare)
 	if errConfig != nil {
 		return nil, errConfig
 	}
@@ -534,10 +543,10 @@ func (s *PostgresStore) PersistConfig(ctx context.Context) error {
 }
 
 // syncConfigFromDatabase mirrors the winning config or conditionally seeds the database.
-func (s *PostgresStore) syncConfigFromDatabase(ctx context.Context, example string) (*config.Config, error) {
+func (s *PostgresStore) syncConfigFromDatabase(ctx context.Context, example string, prepare prepareBootstrapConfig) (*config.Config, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cfg, errSync := s.configMirror.sync(ctx, s.configPath, example, s.cfg.OptionalConfig, s.readConfigVersion, s.writeConfigVersion)
+	cfg, errSync := s.configMirror.sync(ctx, s.configPath, example, s.cfg.OptionalConfig, prepare, s.readConfigVersion, s.writeConfigVersion)
 	if errSync != nil {
 		return nil, fmt.Errorf("postgres store: synchronize config: %w", errSync)
 	}

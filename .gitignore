@@ -34,6 +34,7 @@ docs/*
 !docs/codex-credential-identity.zh-CN.md
 !docs/credential-concurrency.md
 !docs/codex-response-steering.md
+!docs/codex-persistent.md
 !docs/management-api-v8.md
 !docs/api-key-notes.zh-CN.md
 !docs/websocket-tunnel.md

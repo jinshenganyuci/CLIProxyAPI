@@ -8,8 +8,8 @@ func TestV827NewOptionsCanonicalMigrationAndDefaults(t *testing.T) {
 		body                          int64
 		preToken                      bool
 	}{
-		{name: "defaults", raw: "config-version: 8\n", identifier: DefaultSignInWithChatGPTIdentifier},
-		{name: "canonical", raw: "config-version: 8\nserver: {max-request-body-bytes: 4096}\nrouting: {session-affinity-rebind-on: quota}\nrequests: {streaming: {send-keepalive-before-ft: true}}\noauth: {providers: {codex: {signin-with-chatgpt-identifier: ' synthetic '}}}\n", body: 4096, rebind: "quota", identifier: "synthetic", preToken: true},
+		{name: "defaults", rebind: "quota", raw: "config-version: 8\n", identifier: DefaultSignInWithChatGPTIdentifier},
+		{name: "canonical", raw: "config-version: 8\nserver: {max-request-body-bytes: 4096}\nrouting: {session-affinity-rebind-on: never}\nrequests: {streaming: {send-keepalive-before-ft: true}}\noauth: {providers: {codex: {signin-with-chatgpt-identifier: ' synthetic '}}}\n", body: 4096, rebind: "never", identifier: "synthetic", preToken: true},
 		{name: "legacy-negative", raw: "max-request-body-bytes: -1\nrouting: {session-affinity-rebind-on: any}\nstreaming: {send-keepalive-before-ft: false}\ncodex: {signin-with-chatgpt-identifier: ''}\n", body: -1, rebind: "any", identifier: DefaultSignInWithChatGPTIdentifier},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

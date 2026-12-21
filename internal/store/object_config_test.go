@@ -74,7 +74,7 @@ func TestObjectConfigCASUsesBodyAndETagFromOneGet(t *testing.T) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	})
-	cfg, errSync := store.syncConfigFromBucket(context.Background(), "")
+	cfg, errSync := store.syncConfigFromBucket(context.Background(), "", config.PrepareConfigBytesForUploadWithOptional)
 	if errSync != nil || cfg.ServerID != winnerID || cfg.SourceHash != config.ComputeSourceHash([]byte(winner)) {
 		t.Fatalf("did not load winning snapshot: %v", errSync)
 	}
@@ -110,7 +110,7 @@ func TestObjectConfigCASRejectsMissingETagAndBoundsConflicts(t *testing.T) {
 					w.WriteHeader(http.StatusMethodNotAllowed)
 				}
 			})
-			if _, errSync := store.syncConfigFromBucket(context.Background(), ""); errSync == nil {
+			if _, errSync := store.syncConfigFromBucket(context.Background(), "", config.PrepareConfigBytesForUploadWithOptional); errSync == nil {
 				t.Fatal("sync unexpectedly succeeded")
 			}
 			if got := string(readSeedTestFile(t, path)); got != local || gets.Load() != tt.wantGets || puts.Load() != tt.wantPuts {
@@ -155,7 +155,7 @@ func TestObjectPersistConfigUploadsExactVerifiedSnapshot(t *testing.T) {
 		w.Header().Set("ETag", "published")
 		w.WriteHeader(http.StatusOK)
 	})
-	if _, errSync := store.syncConfigFromBucket(ctx, ""); errSync != nil {
+	if _, errSync := store.syncConfigFromBucket(ctx, "", config.PrepareConfigBytesForUploadWithOptional); errSync != nil {
 		t.Fatal(errSync)
 	}
 	writeSeedTestFile(t, path, seedTestPlaintextConfig("management")+"---\r\nkeep: true\r\n")
@@ -209,7 +209,7 @@ func TestObjectPersistConfigRejectsStaleMirror(t *testing.T) {
 	})
 	b := &ObjectTokenStore{client: a.client, cfg: a.cfg, configPath: filepath.Join(t.TempDir(), "config.yaml")}
 	for _, replica := range []*ObjectTokenStore{a, b} {
-		if _, errSync := replica.syncConfigFromBucket(ctx, ""); errSync != nil {
+		if _, errSync := replica.syncConfigFromBucket(ctx, "", config.PrepareConfigBytesForUploadWithOptional); errSync != nil {
 			t.Fatal(errSync)
 		}
 	}
@@ -245,7 +245,7 @@ func TestObjectPersistConfigKeepsBaselineWithoutPutETag(t *testing.T) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	})
-	if _, errSync := store.syncConfigFromBucket(ctx, ""); errSync != nil {
+	if _, errSync := store.syncConfigFromBucket(ctx, "", config.PrepareConfigBytesForUploadWithOptional); errSync != nil {
 		t.Fatal(errSync)
 	}
 	writeSeedTestFile(t, path, "port: 8999\n"+mirrorTestServer)
@@ -270,7 +270,7 @@ func TestObjectOptionalConfigStandsByWithoutUploading(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	})
 	store.cfg.OptionalConfig = true
-	cfg, errSync := store.syncConfigFromBucket(context.Background(), "")
+	cfg, errSync := store.syncConfigFromBucket(context.Background(), "", config.PrepareConfigBytesForUploadWithOptional)
 	if errSync != nil || cfg.ServerID != "" || cfg.SourceHash != "" {
 		t.Fatalf("invalid config did not enter standby: %v", errSync)
 	}
@@ -300,7 +300,7 @@ func TestObjectConfigConditionalPutRejectedIncludesHint(t *testing.T) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	})
-	if _, errSync := store.syncConfigFromBucket(ctx, ""); errSync != nil {
+	if _, errSync := store.syncConfigFromBucket(ctx, "", config.PrepareConfigBytesForUploadWithOptional); errSync != nil {
 		t.Fatal(errSync)
 	}
 	writeSeedTestFile(t, path, "port: 8999\n"+mirrorTestServer)
@@ -366,7 +366,7 @@ func TestObjectConfigAllowUnconditionalPersistsWithoutConditionalHeaders(t *test
 			store.cfg.AllowUnconditional = true
 
 			writeSeedTestFile(t, path, mirrorTestInitial)
-			if _, errSync := store.syncConfigFromBucket(ctx, ""); errSync != nil {
+			if _, errSync := store.syncConfigFromBucket(ctx, "", config.PrepareConfigBytesForUploadWithOptional); errSync != nil {
 				t.Fatalf("syncConfigFromBucket() initial create error = %v", errSync)
 			}
 
@@ -382,7 +382,7 @@ func TestObjectConfigAllowUnconditionalPersistsWithoutConditionalHeaders(t *test
 				cfg:        store.cfg,
 				configPath: filepath.Join(t.TempDir(), "config.yaml"),
 			}
-			cfg, errRestart := restarted.syncConfigFromBucket(ctx, "")
+			cfg, errRestart := restarted.syncConfigFromBucket(ctx, "", config.PrepareConfigBytesForUploadWithOptional)
 			if errRestart != nil {
 				t.Fatalf("restarted syncConfigFromBucket() error = %v", errRestart)
 			}
