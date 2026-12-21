@@ -270,7 +270,9 @@ func (r *Registry) TranslateRequestEnvelopeDoc(ctx context.Context, from, to For
 	r.mu.RUnlock()
 
 	requestNormalizerActive := hasActiveRequestNormalizer(hooks)
-	if fnDoc != nil && !requestNormalizerActive {
+	// Pre-existing rejections must follow the same short circuit as the byte
+	// path. Keep the unregistered model-normalization fallback below intact.
+	if fnDoc != nil && !requestNormalizerActive && req.Err == nil {
 		summaryConfig := thinking.ExtractTranslatedSummaryConfig(req.Body, from.String(), to.String())
 		out := fnDoc(ctx, req)
 		if out.Model == "" {
@@ -279,11 +281,15 @@ func (r *Registry) TranslateRequestEnvelopeDoc(ctx context.Context, from, to For
 		if out.ModelInfo == nil {
 			out.ModelInfo = req.ModelInfo
 		}
-		if out.Err == nil {
-			out.Err = req.Err
-		}
 		out.Stream = req.Stream
 		out.ConfigurationUpdatesChanged = req.ConfigurationUpdatesChanged || out.ConfigurationUpdatesChanged
+		if out.Err != nil {
+			if out.Doc == nil {
+				out.Doc = ojson.NewDoc(req.Body)
+			}
+			out.Format = req.Format
+			return out
+		}
 		if summaryConfig.Mode != thinking.SummaryUnspecified {
 			if out.Doc == nil {
 				out.Doc = ojson.NewDoc(req.Body)

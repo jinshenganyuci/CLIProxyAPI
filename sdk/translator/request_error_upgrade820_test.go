@@ -72,3 +72,21 @@ func TestUpgrade820PreexistingRequestErrorCannotBeClearedByNextTransform(t *test
 		t.Fatalf("next transform cleared a prior rejection: calls=%d err=%v envelope=%v body=%s", calls, err, out.Err, out.Body)
 	}
 }
+
+func TestDocRequestErrorStopsTranslationAndSummary(t *testing.T) {
+	r := NewRegistry()
+	refusal := errors.New("rejected")
+	calls := 0
+	r.RegisterRequestDoc(FormatOpenAIResponse, FormatCodex, func(context.Context, RequestEnvelope) RequestDocEnvelope {
+		calls++
+		return RequestDocEnvelope{Err: refusal}
+	})
+	input := RequestEnvelope{Format: FormatOpenAIResponse, Model: "gpt-5.4", Stream: true, Body: []byte(`{"reasoning":{"summary":"detailed"}}`), Err: refusal}
+	for i := 0; i <= 1; i++ {
+		out := r.TranslateRequestEnvelopeDoc(t.Context(), FormatOpenAIResponse, FormatCodex, input)
+		if calls != i || !errors.Is(out.Err, refusal) || out.Format != input.Format || out.Model != input.Model || !out.Stream || out.Doc == nil || !bytes.Equal(out.Doc.Bytes(), input.Body) {
+			t.Fatalf("doc translation changed rejection or ran again: calls=%d output=%+v", calls, out)
+		}
+		input.Err = nil
+	}
+}
