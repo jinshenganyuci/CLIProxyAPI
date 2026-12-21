@@ -382,7 +382,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 						data = patchCodexCompletedOutput(data, outputItemsByIndex, outputItemsFallback)
 					}
 					if eventType == "response.completed" || eventType == "response.done" {
-						cacheCodexReasoningReplayFromCompleted(replayScope, data)
+						cacheCodexReasoningReplayFromCompletedWithOutputItems(replayScope, data, outputItemsByIndex, outputItemsFallback)
 					}
 					translatedLine = append([]byte("data: "), data...)
 				}
@@ -583,7 +583,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 						data = patchCodexCompletedOutput(data, outputItemsByIndex, outputItemsFallback)
 					}
 					if eventType == "response.completed" || eventType == "response.done" {
-						cacheCodexReasoningReplayFromCompleted(replayScope, data)
+						cacheCodexReasoningReplayFromCompletedWithOutputItems(replayScope, data, outputItemsByIndex, outputItemsFallback)
 					}
 					translatedLine = append([]byte("data: "), data...)
 				}

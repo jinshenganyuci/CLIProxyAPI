@@ -196,7 +196,7 @@ func TestCodexResponsesReasoningAndIDSanitizePreservesOrderAndAvoidsImageCopy(t 
 		}
 	})
 
-	// 7. Verify compact path refreshes inputItems after multi-agent v2 rewrites agent_message -> message.
+	// 7. Verify compact normalizes converted agent message IDs and preserves provider IDs.
 	t.Run("compact_compat_multi_agent_v2_refreshes_input_items", func(t *testing.T) {
 		compactBodyCh := make(chan []byte, 1)
 		compactServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -231,7 +231,15 @@ func TestCodexResponsesReasoningAndIDSanitizePreservesOrderAndAvoidsImageCopy(t 
 			},
 		}
 		compactExec := NewCodexExecutor(compactCfg)
-		compactPayload := []byte(`{"model":"gpt-5.4","instructions":"sys","input":[{"type":"agent_message","id":"abc","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`)
+		providerReasoningID := "provider_reasoning_" + strings.Repeat("x", 80)
+		providerEncryptedContent := validCodexReasoningEncryptedContentForTest()
+		compactPayload := []byte(`{"model":"gpt-5.4","instructions":"sys","input":[
+			{"type":"agent_message","id":"abc","role":"assistant","content":[{"type":"output_text","text":"done"}]},
+			{"type":"reasoning","encrypted_content":"cpa:commentary:v1","summary":[]},
+			{"type":"agent_message","id":"def","role":"assistant","content":[{"type":"output_text","text":"done too"}]},
+			{"type":"message","id":"msg_def","role":"user","content":[{"type":"input_text","text":"continue"}]},
+			{"type":"message","id":"provider+message/id","role":"assistant","content":[{"type":"output_text","text":"provider response"}]},
+			{"type":"reasoning","id":"` + providerReasoningID + `","encrypted_content":"` + providerEncryptedContent + `"}]}`)
 		_, errCompact := compactExec.Execute(context.Background(), compactAuth, cliproxyexecutor.Request{
 			Model:   "gpt-5.4",
 			Payload: compactPayload,
@@ -244,11 +252,29 @@ func TestCodexResponsesReasoningAndIDSanitizePreservesOrderAndAvoidsImageCopy(t 
 			t.Fatalf("compact Execute failed: %v", errCompact)
 		}
 		compactBody := <-compactBodyCh
-		if gotType := ojson.GetBytesNoCopy(compactBody, "input.0.type").String(); gotType != "message" {
+		items := ojson.GetBytesNoCopy(compactBody, "input").Array()
+		if len(items) != 5 {
+			t.Fatalf("compact input length = %d, want 5 after removing empty commentary; body=%s", len(items), compactBody)
+		}
+		if gotType := items[0].Get("type").String(); gotType != "message" {
 			t.Fatalf("compact input[0].type = %q, want message; body=%s", gotType, compactBody)
 		}
-		if gotID := ojson.GetBytesNoCopy(compactBody, "input.0.id").String(); gotID != "msg_abc" {
+		if gotID := items[0].Get("id").String(); gotID != "msg_abc" {
 			t.Fatalf("compact input[0].id = %q, want msg_abc; body=%s", gotID, compactBody)
+		}
+		if gotType := items[1].Get("type").String(); gotType != "message" {
+			t.Fatalf("compact input[1].type = %q, want message; body=%s", gotType, compactBody)
+		}
+		if gotID := items[1].Get("id").String(); !strings.HasPrefix(gotID, "msg_def_") || len(gotID) > 64 {
+			t.Fatalf("compact input[1].id = %q, want a normalized ID distinct from msg_def; body=%s", gotID, compactBody)
+		}
+		for i, wantID := range []string{"msg_def", "provider+message/id", providerReasoningID} {
+			if gotID := items[i+2].Get("id").String(); gotID != wantID {
+				t.Errorf("compact input[%d].id = %q, want preserved ID %q; body=%s", i+2, gotID, wantID, compactBody)
+			}
+		}
+		if got := items[4].Get("encrypted_content").String(); got != providerEncryptedContent {
+			t.Errorf("compact input[4].encrypted_content changed; body=%s", compactBody)
 		}
 	})
 }

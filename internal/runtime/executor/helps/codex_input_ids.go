@@ -56,13 +56,47 @@ func SanitizeCodexInputItemIDsDoc(doc *ojson.Doc) bool {
 // a caller-supplied parsed input item slice so callers that already inspected or edited
 // nested input items do not re-materialize the entire input array.
 func SanitizeCodexInputItemIDsDocWithItems(doc *ojson.Doc, items []ojson.Result) bool {
+	return sanitizeCodexInputItemIDsDocWithItems(doc, items, nil)
+}
+
+// SanitizeConvertedCodexAgentMessageIDsDoc normalizes only agent_message items
+// converted to messages in place. The pre-conversion items supply the existing
+// IDs, including the IDs that must remain untouched and reserved for collisions.
+func SanitizeConvertedCodexAgentMessageIDsDoc(doc *ojson.Doc, items []ojson.Result) bool {
+	if doc == nil || len(items) == 0 {
+		return false
+	}
+	var converted map[int]struct{}
+	for index, item := range items {
+		if strings.TrimSpace(item.Get("type").String()) != "agent_message" || item.Get("id").Type != ojson.String {
+			continue
+		}
+		if doc.Get("input."+strconv.Itoa(index)+".type").String() == "message" {
+			if converted == nil {
+				converted = make(map[int]struct{})
+			}
+			converted[index] = struct{}{}
+		}
+	}
+	return len(converted) != 0 && sanitizeCodexInputItemIDsDocWithItems(doc, items, converted)
+}
+
+func sanitizeCodexInputItemIDsDocWithItems(doc *ojson.Doc, items []ojson.Result, converted map[int]struct{}) bool {
 	if doc == nil || doc.Len() == 0 || len(items) == 0 {
 		return false
 	}
+	itemType := func(item ojson.Result) string {
+		if converted != nil {
+			return "message"
+		}
+		return item.Get("type").String()
+	}
 
 	idStates := make(map[string]uint8, len(items))
-	for _, item := range items {
-		if shouldDropCodexEncryptedReasoningItem(item) {
+	for index, item := range items {
+		_, selected := converted[index]
+		normalize := converted == nil || selected
+		if normalize && shouldDropCodexEncryptedReasoningItem(item) {
 			continue
 		}
 		itemID := item.Get("id")
@@ -70,7 +104,10 @@ func SanitizeCodexInputItemIDsDocWithItems(doc *ojson.Doc, items []ojson.Result)
 			continue
 		}
 		originalID := itemID.String()
-		id := normalizeCodexInputItemID(item, originalID)
+		id := originalID
+		if normalize {
+			id = normalizeCodexInputItemID(itemType(item), originalID)
+		}
 		state := idStates[id]
 		if state&codexInputItemIDSeen != 0 {
 			state |= codexInputItemIDDuplicate
@@ -90,6 +127,9 @@ func SanitizeCodexInputItemIDsDocWithItems(doc *ojson.Doc, items []ojson.Result)
 	var droppedIndices []int
 	changed := false
 	for idx, item := range items {
+		if _, selected := converted[idx]; converted != nil && !selected {
+			continue
+		}
 		if shouldDropCodexEncryptedReasoningItem(item) {
 			droppedIndices = append(droppedIndices, idx)
 			changed = true
@@ -99,7 +139,7 @@ func SanitizeCodexInputItemIDsDocWithItems(doc *ojson.Doc, items []ojson.Result)
 		itemID := item.Get("id")
 		if itemID.Type == ojson.String {
 			originalID := itemID.String()
-			id := normalizeCodexInputItemID(item, originalID)
+			id := normalizeCodexInputItemID(itemType(item), originalID)
 			if id != originalID && idStates[id]&(codexInputItemIDPreserved|codexInputItemIDDuplicate) != 0 {
 				collisionKey := id + "\x00" + originalID
 				if collisionID, ok := collisionMapped[collisionKey]; ok {
@@ -111,7 +151,7 @@ func SanitizeCodexInputItemIDsDocWithItems(doc *ojson.Doc, items []ojson.Result)
 					collisionMapped[collisionKey] = id
 					idStates[id] |= codexInputItemIDPreserved
 				} else {
-					rawNormalizedID := normalizeCodexInputItemIDPrefix(item, originalID)
+					rawNormalizedID := normalizeCodexInputItemIDPrefix(itemType(item), originalID)
 					var collisionID string
 					for attempt := 0; ; attempt++ {
 						collisionID = codexInputItemIDWithHashSuffix(rawNormalizedID, attempt)
@@ -167,17 +207,17 @@ func SanitizeCodexInputItemIDsDocWithItems(doc *ojson.Doc, items []ojson.Result)
 	return true
 }
 
-func normalizeCodexInputItemID(item ojson.Result, id string) string {
-	normalized := normalizeCodexInputItemIDPrefix(item, id)
+func normalizeCodexInputItemID(itemType, id string) string {
+	normalized := normalizeCodexInputItemIDPrefix(itemType, id)
 	if len([]rune(normalized)) > codexInputItemIDLimit {
 		return normalized
 	}
 	return sanitizeCodexInputItemIDChars(normalized)
 }
 
-func normalizeCodexInputItemIDPrefix(item ojson.Result, id string) string {
+func normalizeCodexInputItemIDPrefix(itemType, id string) string {
 	var prefix string
-	switch item.Get("type").String() {
+	switch itemType {
 	case "message":
 		prefix = codexMessageItemIDPrefix
 	case "reasoning":

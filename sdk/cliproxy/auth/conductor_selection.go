@@ -1611,6 +1611,18 @@ func filterAuthsExcluding(auths []*Auth, excluded map[string]struct{}) []*Auth {
 	return filtered
 }
 
+func schedulerPickRejection(resp pluginapi.SchedulerPickResponse) error {
+	code := strings.TrimSpace(resp.RejectCode)
+	if code == "" {
+		code = "auth_unavailable"
+	}
+	message := strings.TrimSpace(resp.RejectReason)
+	if message == "" {
+		message = "scheduler rejected candidate selection"
+	}
+	return wrapSchedulerRejectError(newSchedulerRejectionError(code, message, resp.RejectHTTPStatus, resp.RejectRetryAfterSeconds, resp.RejectBody))
+}
+
 func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginScheduler, provider string, providers []string, model string, opts cliproxyexecutor.Options, tried map[string]struct{}, candidates []*Auth) (*Auth, bool, map[string]struct{}, error) {
 	if scheduler == nil || (len(candidates) == 0 && (ctx == nil || ctx.Value(credentialConcurrencyAdmissionKey{}) != true)) {
 		clearSchedulerSelectionID(opts.Metadata)
@@ -1656,21 +1668,7 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 		return nil, false, excluded, nil
 	}
 	if resp.Reject {
-		rejectCode := strings.TrimSpace(resp.RejectCode)
-		if rejectCode == "" {
-			rejectCode = "auth_unavailable"
-		}
-		rejectMessage := strings.TrimSpace(resp.RejectReason)
-		if rejectMessage == "" {
-			rejectMessage = "scheduler rejected candidate selection"
-		}
-		return nil, true, nil, wrapSchedulerRejectError(newSchedulerRejectionError(
-			rejectCode,
-			rejectMessage,
-			resp.RejectHTTPStatus,
-			resp.RejectRetryAfterSeconds,
-			resp.RejectBody,
-		))
+		return nil, true, nil, schedulerPickRejection(resp)
 	}
 	if selected := pickSchedulerAuthByID(candidates, resp.AuthID); selected != nil {
 		keepSelectionID = true
@@ -3705,7 +3703,7 @@ func (m *Manager) pickNextMixed(ctx context.Context, providers []string, model s
 // The caller holds m.mu. A healthy bound credential at capacity is a local
 // admission rejection, not an upstream failure eligible for never-mode retries.
 func (m *Manager) sessionAffinityBoundConcurrencyBusyLocked(ctx context.Context, affinity *SessionAffinitySelector, providers []string, model string, opts cliproxyexecutor.Options, candidates []*Auth, now time.Time) bool {
-	if affinity == nil || !affinity.rebindOnNever || ctx == nil || ctx.Value(credentialConcurrencyAdmissionKey{}) != true {
+	if affinity == nil || !affinity.rebindNeverForModel(model) || ctx == nil || ctx.Value(credentialConcurrencyAdmissionKey{}) != true {
 		return false
 	}
 	boundID, bound := affinity.boundAuthForRequest(providers, model, opts)

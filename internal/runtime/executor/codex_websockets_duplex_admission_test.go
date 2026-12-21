@@ -17,6 +17,19 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
+type duplexSchedulerRateLimitError struct{}
+
+func (duplexSchedulerRateLimitError) Error() string                      { return "scheduler rate limit" }
+func (duplexSchedulerRateLimitError) ErrorCode() string                  { return "scheduler_rpm_limit" }
+func (duplexSchedulerRateLimitError) StatusCode() int                    { return http.StatusTooManyRequests }
+func (duplexSchedulerRateLimitError) IsExplicitSchedulerRejection() bool { return true }
+func (duplexSchedulerRateLimitError) SafeResponseHeaders() http.Header {
+	return http.Header{"Retry-After": {"25"}}
+}
+func (duplexSchedulerRateLimitError) ResponseBody() []byte {
+	return []byte(`{"error":{"type":"rate_limit_error","message":"Wait before retrying","resets_in_seconds":25}}`)
+}
+
 // Admission is observed at the actual upstream frame boundary. A busy steer
 // must stay local while its parent continues, and successors consume reservations.
 func TestCodexDuplexAdmissionReservationsAndIdleRelease(t *testing.T) {
@@ -60,6 +73,7 @@ func TestCodexDuplexAdmissionReservationsAndIdleRelease(t *testing.T) {
 	defer func() { cancel(); upstream.Close() }()
 
 	var mu sync.Mutex
+	var nextAdmissionError error
 	occupied, maximum, limit := 1, 1, 2
 	newRelease := func() func() {
 		var once sync.Once
@@ -68,6 +82,11 @@ func TestCodexDuplexAdmissionReservationsAndIdleRelease(t *testing.T) {
 	acquire := func(context.Context) (func(), error) {
 		mu.Lock()
 		defer mu.Unlock()
+		if nextAdmissionError != nil {
+			err := nextAdmissionError
+			nextAdmissionError = nil
+			return nil, err
+		}
 		if occupied >= limit {
 			return nil, &auth.Error{Code: "credential_concurrency_exceeded", HTTPStatus: 429, Message: "credential busy"}
 		}
@@ -141,11 +160,25 @@ func TestCodexDuplexAdmissionReservationsAndIdleRelease(t *testing.T) {
 		t.Fatal(errAcquire)
 	}
 	sendSteer("r1")
-	if payload := readEvent("error"); ojson.GetBytes(payload, "status").Int() != 429 {
+	if payload := readEvent("error"); ojson.GetBytes(payload, "status").Int() != 429 || ojson.GetBytes(payload, "error.code").String() != "credential_concurrency_exceeded" {
 		t.Fatalf("busy steer=%s", payload)
 	}
 	assertOccupied(2)
 	otherKeyRelease()
+	mu.Lock()
+	nextAdmissionError = fmt.Errorf("scheduler: %w", duplexSchedulerRateLimitError{})
+	mu.Unlock()
+	sendSteer("r1")
+	payload := readEvent("error")
+	for path, want := range map[string]string{
+		"status": "429", "error.code": "scheduler_rpm_limit", "error.type": "rate_limit_error",
+		"error.message": "Wait before retrying", "error.resets_in_seconds": "25", "headers.Retry-After": "25",
+	} {
+		if got := ojson.GetBytes(payload, path).String(); got != want {
+			t.Fatalf("scheduler rejection %s=%q, want %q: %s", path, got, want, payload)
+		}
+	}
+	assertOccupied(1)
 	sendSteer("r1")
 	readFrame("response.steer")
 	assertOccupied(2)

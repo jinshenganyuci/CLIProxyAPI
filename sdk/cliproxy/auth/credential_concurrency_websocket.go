@@ -59,16 +59,34 @@ func (m *Manager) withWebsocketResponseAdmission(ctx context.Context, auth *Auth
 					Options: schedulerOptions(opts), Candidates: schedulerAuthCandidates([]*Auth{current}),
 				}
 				response, handled, errPick := scheduler.PickAuth(responseCtx, request)
+				if errCanceled := responseCtx.Err(); errCanceled != nil {
+					release()
+					return nil, errCanceled
+				}
 				if errPick != nil {
 					release()
 					return nil, errPick
 				}
+				usesFallback := true
 				if handled && response.Handled {
+					if response.Reject {
+						release()
+						return nil, schedulerPickRejection(response)
+					}
 					selected := strings.TrimSpace(response.AuthID)
 					_, delegate := builtinSchedulerStrategy(response.DelegateBuiltin)
 					if (selected != "" && selected != current.ID) || (selected == "" && !delegate) {
 						release()
 						return nil, &Error{Code: "auth_unavailable", Message: "duplex scheduler cannot change the bound credential", HTTPStatus: http.StatusForbidden}
+					}
+					usesFallback = selected == ""
+				}
+				if usesFallback {
+					for _, candidateID := range response.ExcludeCandidates {
+						if strings.TrimSpace(candidateID) == current.ID {
+							release()
+							return nil, &Error{Code: "auth_unavailable", Message: "duplex scheduler excluded the bound credential", HTTPStatus: http.StatusForbidden}
+						}
 					}
 				}
 			}

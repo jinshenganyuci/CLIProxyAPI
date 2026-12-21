@@ -53,13 +53,23 @@ func TestV858CodexDuplexExplicitHostedImageModelExpected(t *testing.T) {
 						if ojson.GetBytes(body, "tools.0.type").String() != "image_generation" || ojson.GetBytes(body, "tools.0.complexity").Exists() {
 							t.Errorf("hosted image tool was not normalized: %s", body)
 						}
+						if tool := ojson.GetBytesNoCopy(body, "tools.0"); tool.Get("model").String() != "gpt-image-1.5" || tool.Get("quality").String() != "high" {
+							t.Errorf("hosted image tool lost its configured model or quality: %s", tool.Raw)
+						}
 					}
 					if ojson.GetBytes(body, "model").String() != wantModel {
 						t.Errorf("turn %d upstream model = %q, want %q", turn, ojson.GetBytes(body, "model").String(), wantModel)
 					}
 					created := fmt.Sprintf(`{"type":"response.created","response":{"id":"r%d","model":%q,"output":[]}}`, turn, responseModel)
 					completed := fmt.Sprintf(`{"type":"response.completed","response":{"id":"r%d","model":%q,"status":"completed","output":[],"usage":{"input_tokens":%d,"output_tokens":%d,"total_tokens":%d}}}`, turn, responseModel, inputTokens, outputTokens, inputTokens+outputTokens)
-					for _, event := range []string{created, completed} {
+					events := []string{created}
+					if turn == 2 {
+						events = append(events, `{"type":"response.output_item.done","response_id":"r2","output_index":0,"item":{"type":"image_generation_call","id":"ig_2","status":"completed","size":"1024x1024"}}`)
+						doc := ojson.NewDocString(completed)
+						_ = doc.SetRaw("response.tool_usage.image_gen", `{"input_tokens":6,"output_tokens":4,"total_tokens":10}`)
+						completed = doc.String()
+					}
+					for _, event := range append(events, completed) {
 						if errWrite := conn.WriteMessage(websocket.TextMessage, []byte(event)); errWrite != nil {
 							t.Errorf("write turn %d: %v", turn, errWrite)
 							return
@@ -77,7 +87,7 @@ func TestV858CodexDuplexExplicitHostedImageModelExpected(t *testing.T) {
 			// Hosted image turns now require an explicit supported-model override.
 			cfg.Payload.Override = []config.PayloadRule{{
 				Models: []config.PayloadModelRule{{Name: "gpt-6-astra", Match: []map[string]any{{"tool_choice.type": "image_generation"}}}},
-				Params: map[string]any{"model": "gpt-5.4-mini"},
+				Params: map[string]any{"model": "gpt-5.4-mini", "tools.0.model": "gpt-image-1.5", "tools.0.quality": "high"},
 			}}
 			exec := NewCodexWebsocketsExecutor(cfg)
 			exec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
@@ -113,10 +123,10 @@ func TestV858CodexDuplexExplicitHostedImageModelExpected(t *testing.T) {
 			}
 			<-serverDone
 			records := providerV810UsageRecords(t, capture)
-			if len(records) != 2 {
-				t.Fatalf("usage records = %+v, want exactly two", records)
+			if len(records) != 3 {
+				t.Fatalf("usage records = %+v, want two response records and one image record", records)
 			}
-			for index, record := range records {
+			for index, record := range records[:2] {
 				wantResponse, wantTotal := "gpt-6-astra", int64(3)
 				if index == 1 {
 					wantResponse, wantTotal = servedModel, 12
@@ -124,6 +134,13 @@ func TestV858CodexDuplexExplicitHostedImageModelExpected(t *testing.T) {
 				if record.Failed || record.Model != req.Model || record.ResponseModel != wantResponse || record.Detail.TotalTokens != wantTotal {
 					t.Errorf("turn %d usage changed: %+v", index+1, record)
 				}
+			}
+			image := records[2]
+			if image.Failed || image.Model != "gpt-image-1.5" || image.Detail.TotalTokens != 10 || image.Detail.ImageCount == nil || *image.Detail.ImageCount != 1 {
+				t.Fatalf("unexpected hosted image usage: %+v", image)
+			}
+			if image.Detail.RequestedImageDetails == nil || image.Detail.RequestedImageDetails.Quality != "high" || image.Detail.ImageDetails == nil || image.Detail.ImageDetails.Size != "1024x1024" {
+				t.Fatalf("hosted image usage lost request or response details: %+v", image.Detail)
 			}
 			warnings := 0
 			for _, entry := range hook.AllEntries() {

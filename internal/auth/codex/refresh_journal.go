@@ -261,14 +261,20 @@ func decodeRefreshReceipt(value ojson.Result) (*CodexTokenData, error) {
 	if !value.IsObject() || value.Get("access_token").String() == "" || value.Get("expired").String() == "" {
 		return nil, fmt.Errorf("invalid refresh receipt")
 	}
+	idToken := value.Get("id_token").String()
+	planType := value.Get("plan_type").String()
+	if strings.TrimSpace(idToken) == "" && planType == DefaultPlanType {
+		// Older versions wrote a synthetic free plan with no ID token.
+		planType = ""
+	}
 	return &CodexTokenData{
 		AccessToken:  value.Get("access_token").String(),
 		RefreshToken: value.Get("refresh_token").String(),
-		IDToken:      value.Get("id_token").String(),
+		IDToken:      idToken,
 		AccountID:    value.Get("account_id").String(),
 		Email:        value.Get("email").String(),
 		Expire:       value.Get("expired").String(),
-		PlanType:     value.Get("plan_type").String(),
+		PlanType:     planType,
 	}, nil
 }
 

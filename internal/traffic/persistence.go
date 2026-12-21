@@ -3,9 +3,10 @@ package traffic
 import (
 	"context"
 	"fmt"
-	"github.com/MoeForge/moego/json"
 	"sort"
 	"time"
+
+	"github.com/MoeForge/moego/json"
 )
 
 const stateKey = "traffic:v1:state"
@@ -109,14 +110,23 @@ func (c *Collector) Flush(ctx context.Context) error {
 	defer c.flushMu.Unlock()
 	now := c.now()
 	cutoff := cutoffDay(now)
-	c.business.prune(now)
-	c.unattributed.prune(now)
 	c.sampleMu.Lock()
 	c.network.prune(now)
-	state := storedState{Version: 1, StartedAt: c.startedAt, PersistedAt: now.UTC(), Baseline: c.baseline, HasBaseline: c.hasBaseline, Network: c.network.store(), Business: c.business.store(), Unattributed: c.unattributed.store()}
+	state := storedState{Version: 1, StartedAt: c.startedAt, PersistedAt: now.UTC(), Baseline: c.baseline, HasBaseline: c.hasBaseline, Network: c.network.store()}
+	c.mu.RLock()
+	state.SampledAt = copyTime(c.lastSampled)
+	c.mu.RUnlock()
+	c.sampleMu.Unlock()
+
+	// An add changes the aggregate and exactly one key (or unattributed)
+	// counter. Take the same cut of all business counters before serializing
+	// or writing, so a crash cannot persist a delta in only half the history.
+	c.businessMu.Lock()
+	c.business.prune(now)
+	c.unattributed.prune(now)
+	state.Business, state.Unattributed = c.business.store(), c.unattributed.store()
 	c.mu.Lock()
 	state.Salt = append([]byte(nil), c.salt...)
-	state.SampledAt = copyTime(c.lastSampled)
 	if c.pendingDeletes == nil {
 		c.pendingDeletes = make(map[string]struct{})
 	}
@@ -154,14 +164,18 @@ func (c *Collector) Flush(ctx context.Context) error {
 		writes = append(writes, pendingWrite{record, version, value})
 	}
 	c.mu.Unlock()
-	c.sampleMu.Unlock()
+	if c.store != nil {
+		for i := range writes {
+			writes[i].value.Data = writes[i].record.data.store()
+		}
+	}
+	c.businessMu.Unlock()
 	if c.store == nil {
 		return nil
 	}
 	sort.Strings(state.Keys)
 	pairs := make(map[string][]byte, len(writes)+1)
 	for i := range writes {
-		writes[i].value.Data = writes[i].record.data.store()
 		raw, errEncode := json.Marshal(writes[i].value)
 		if errEncode != nil {
 			return errEncode

@@ -76,42 +76,45 @@ type sdkPersistentSettings struct {
 
 const sdkPersistentPath = "reasoning.experimental.persistent"
 
-func hasSDKPersistentSettingsWithItems(doc *ojson.Doc, items []ojson.Result) (hasSetting, hasDeadline bool) {
+func hasSDKPersistentStateWithItems(doc *ojson.Doc, items []ojson.Result) bool {
 	if doc.Get(sdkPersistentPath).Exists() {
-		hasSetting = true
+		return true
 	}
 	if items != nil {
 		for _, item := range items {
-			if !hasDeadline && strings.Contains(item.Raw, "reasoning_deadline") {
-				hasDeadline = true
-			}
-			if !hasSetting && (strings.Contains(item.Raw, "configuration_update") || strings.Contains(item.Raw, `\u`)) {
-				if item.Get("type").String() == "configuration_update" && item.Get(sdkPersistentPath).Exists() {
-					hasSetting = true
-				}
-			}
-			if hasSetting && hasDeadline {
-				break
+			if mayHaveSDKPersistentState(item.Raw) && hasSDKPersistentItem(item) {
+				return true
 			}
 		}
-		return hasSetting, hasDeadline
+		return false
 	}
 	input := doc.Get("input")
-	if strings.Contains(input.Raw, "reasoning_deadline") {
-		hasDeadline = true
+	if !input.IsArray() || !mayHaveSDKPersistentState(input.Raw) {
+		return false
 	}
-	// Escaped type names require the decoded comparison below.
-	if hasSetting || !input.IsArray() || (!strings.Contains(input.Raw, "configuration_update") && !strings.Contains(input.Raw, `\u`)) {
-		return hasSetting, hasDeadline
-	}
+	var found bool
 	input.ForEach(func(_, item ojson.Result) bool {
-		if item.Get("type").String() == "configuration_update" && item.Get(sdkPersistentPath).Exists() {
-			hasSetting = true
-			return false
-		}
-		return true
+		found = hasSDKPersistentItem(item)
+		return !found
 	})
-	return hasSetting, hasDeadline
+	return found
+}
+
+func mayHaveSDKPersistentState(raw string) bool {
+	// Escaped type names require a decoded comparison.
+	return strings.Contains(raw, "configuration_update") || strings.Contains(raw, "reasoning_deadline") ||
+		strings.Contains(raw, "clock_call") || strings.Contains(raw, "\\u")
+}
+
+func hasSDKPersistentItem(item ojson.Result) bool {
+	switch item.Get("type").String() {
+	case "configuration_update":
+		return item.Get(sdkPersistentPath).Exists()
+	case "reasoning_deadline", "clock_call", "clock_call_output":
+		return true
+	default:
+		return false
+	}
 }
 
 // Only consume SDK-owned fields. A function named "clock" is a client tool.
@@ -123,8 +126,7 @@ func translateSDKPersistentDoc(doc *ojson.Doc) (sdkPersistentSettings, error) {
 func translateSDKPersistentDocWithItems(doc *ojson.Doc, inputItems []ojson.Result) (sdkPersistentSettings, []ojson.Result, error) {
 	var settings sdkPersistentSettings
 	// Replayed SDK history can outlive the SDK setting after a mode switch.
-	hasSetting, hasDeadline := hasSDKPersistentSettingsWithItems(doc, inputItems)
-	if !hasSetting && !hasDeadline {
+	if !hasSDKPersistentStateWithItems(doc, inputItems) {
 		return settings, inputItems, nil
 	}
 	if errApply := settings.applySetting(doc, ""); errApply != nil {

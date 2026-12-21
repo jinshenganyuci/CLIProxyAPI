@@ -144,8 +144,13 @@ func TestRegistryTranslateRequestEnvelopeDocMetadataAndErrorParity(t *testing.T)
 			Err:                         sentinelErr,
 		}
 		docOut := r.TranslateRequestEnvelopeDoc(context.Background(), FormatOpenAIResponse, FormatCodex, in)
-		if docOut.Format != FormatCodex || docOut.Model != "gpt-5.4" || !docOut.Stream || !docOut.ConfigurationUpdatesChanged || !errors.Is(docOut.Err, sentinelErr) {
-			t.Fatalf("fallback lost metadata/err: %+v", docOut)
+		if docOut.Format != in.Format || docOut.Model != in.Model || !docOut.Stream || !docOut.ConfigurationUpdatesChanged || !errors.Is(docOut.Err, sentinelErr) || !bytes.Equal(docOut.Doc.Bytes(), in.Body) {
+			t.Fatalf("fallback rewrote a rejected request: %+v", docOut)
+		}
+		in.Err = nil
+		docOut = r.TranslateRequestEnvelopeDoc(context.Background(), FormatOpenAIResponse, FormatCodex, in)
+		if docOut.Format != FormatCodex || docOut.Model != "gpt-5.4" || !docOut.Stream || !docOut.ConfigurationUpdatesChanged || docOut.Err != nil {
+			t.Fatalf("fallback lost metadata: %+v", docOut)
 		}
 		if gotModel := docOut.Doc.Get("model").String(); gotModel != "gpt-5.4" {
 			t.Fatalf("fallback model = %q, want gpt-5.4", gotModel)

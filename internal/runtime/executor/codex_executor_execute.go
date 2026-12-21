@@ -432,7 +432,7 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 
 		completedData := patchCodexCompletedOutput(eventData, outputItemsByIndex, outputItemsFallback)
 		if eventType == "response.completed" {
-			cacheCodexReasoningReplayFromCompleted(replayScope, completedData)
+			cacheCodexReasoningReplayFromCompletedWithOutputItems(replayScope, completedData, outputItemsByIndex, outputItemsFallback)
 		}
 
 		var param any
@@ -623,29 +623,20 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 	inputItems, _ = ensureWebSearchToolForHistoryDocWithItems(doc, inputItems, opts.Headers)
 	normalizeCodexParallelToolCallsDoc(doc, opts.Headers)
 	helps.NormalizeCodexToolSchemasDoc(doc)
-	hadAgentMessage := false
+	var inputBeforeCompatRewrite []ojson.Result
 	if isCompat {
 		if inputItems == nil {
 			inputItems = doc.Get("input").Array()
 		}
-		for _, item := range inputItems {
-			if item.Get("type").String() == "agent_message" {
-				hadAgentMessage = true
-				break
-			}
-		}
+		inputBeforeCompatRewrite = inputItems
 	}
 	inputItems, optimizeMultiAgentV2 := helps.OptimizeCodexMultiAgentV2RequestForAuthDocWithItems(doc, inputItems, ctx, opts.Headers, e.cfg, auth, isCompat)
-	inputItems, _ = sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDocWithItems(ctx, "codex executor", doc, inputItems, isCompat, targetModel, baseURL)
-	if hadAgentMessage {
-		// Multi-agent v2 converts agent_message items into standard messages.
-		// Normalize compact IDs against the converted input.
-		if inputItems != nil {
-			helps.SanitizeCodexInputItemIDsDocWithItems(doc, inputItems)
-		} else {
-			helps.SanitizeCodexInputItemIDsDoc(doc)
-		}
+	// Normalize freshly converted agent messages before commentary restoration
+	// can remove a carrier and shift the original input indices.
+	if helps.SanitizeConvertedCodexAgentMessageIDsDoc(doc, inputBeforeCompatRewrite) {
+		inputItems = nil
 	}
+	inputItems, _ = sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDocWithItems(ctx, "codex executor", doc, inputItems, isCompat, targetModel, baseURL)
 
 	helps.StripCodexSessionInstructionMarker(doc, from)
 	url := strings.TrimSuffix(baseURL, "/") + "/responses/compact"

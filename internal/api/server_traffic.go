@@ -336,17 +336,26 @@ func (s *Server) syncTrafficKeys(ctx context.Context, collector *traffic.Collect
 		}
 	}
 	collector.SyncNativeKeys(identities)
-	if s.pluginHost == nil || s.accessManager == nil {
+	if s.accessManager == nil {
 		return
 	}
 	providerID := ""
+	activeProviders := make(map[string]struct{})
 	for _, provider := range s.accessManager.Providers() {
-		if provider != nil && strings.HasPrefix(provider.Identifier(), "plugin:access-guard:") {
-			providerID = provider.Identifier()
-			break
+		if provider == nil {
+			continue
+		}
+		id := provider.Identifier()
+		if strings.HasPrefix(id, "plugin:access-guard:") {
+			activeProviders[id] = struct{}{}
+			if providerID == "" {
+				providerID = id
+			}
 		}
 	}
-	if providerID == "" {
+	collector.RetireInactiveAccessGuardKeys(activeProviders)
+	// A failed directory read does not mean the active plugin was removed.
+	if providerID == "" || s.pluginHost == nil {
 		return
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://cpa.internal/v0/management/plugins/access-guard/keys", nil)

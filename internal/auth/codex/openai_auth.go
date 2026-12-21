@@ -313,19 +313,18 @@ func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken 
 		return nil, &RefreshOutcomeUnknownError{Stage: "response-decode"}
 	}
 
-	// Extract account ID from ID token
-	claims, errParseJWT := ParseJWTToken(tokenResp.IDToken)
-	if errParseJWT != nil {
-		log.Warnf("Failed to parse refreshed ID token: %v", errParseJWT)
-	}
-
-	accountID := ""
-	email := ""
-	planType := DefaultPlanType
-	if claims != nil {
-		accountID = claims.GetAccountID()
-		email = claims.Email
-		planType = claims.GetPlanType()
+	accountID, email, planType := "", "", ""
+	if strings.TrimSpace(tokenResp.IDToken) != "" {
+		planType = DefaultPlanType
+		claims, errParseJWT := ParseJWTToken(tokenResp.IDToken)
+		if errParseJWT != nil {
+			log.Warnf("Failed to parse refreshed ID token: %v", errParseJWT)
+		}
+		if claims != nil {
+			accountID = claims.GetAccountID()
+			email = claims.Email
+			planType = claims.GetPlanType()
+		}
 	}
 
 	return &CodexTokenData{
@@ -449,9 +448,12 @@ func (o *CodexAuth) UpdateTokenStorage(storage *CodexTokenStorage, tokenData *Co
 		storage.Email = tokenData.Email
 	}
 	storage.Expire = tokenData.Expire
-	planType := DefaultPlanType
-	if strings.TrimSpace(tokenData.PlanType) != "" {
-		planType = strings.TrimSpace(tokenData.PlanType)
+	planType := strings.TrimSpace(tokenData.PlanType)
+	if planType == "" && strings.TrimSpace(tokenData.IDToken) == "" {
+		planType = strings.TrimSpace(storage.PlanType)
+	}
+	if planType == "" {
+		planType = DefaultPlanType
 	}
 	storage.PlanType = planType
 	// This API explicitly applies a refresh, unlike an ordinary stale snapshot

@@ -21,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -205,52 +206,30 @@ func ensureAccessToken(ctx context.Context, store *sdkauth.FileTokenStore, auth 
 	}
 	svc := codexauth.NewCodexAuthWithProxyURL(nil, auth.ProxyURL)
 	svc.SetRefreshJournal(journal)
-	tokenData, errRefresh := svc.RefreshTokensWithRetry(ctx, refreshToken, 3)
+	return refreshCatalogAccessToken(ctx, store, auth, svc, refreshToken)
+}
+
+func refreshCatalogAccessToken(ctx context.Context, store *sdkauth.FileTokenStore, auth *coreauth.Auth, svc *codexauth.CodexAuth, refreshToken string) (string, bool, error) {
+	before := maps.Clone(auth.Metadata)
+	refreshed, errRefresh := sdkauth.RefreshCodexOuter(ctx, svc, auth, refreshToken)
 	if errRefresh != nil {
 		return "", false, errRefresh
 	}
-	if strings.TrimSpace(tokenData.AccessToken) == "" {
+	if !refreshed || metaStringValue(auth.Metadata, "access_token") == "" {
 		return "", false, fmt.Errorf("refresh response did not include access_token")
 	}
-
-	if auth.Metadata == nil {
-		auth.Metadata = make(map[string]any)
-	}
-	auth.Metadata["id_token"] = tokenData.IDToken
-	auth.Metadata["access_token"] = tokenData.AccessToken
-	if tokenData.RefreshToken != "" {
-		auth.Metadata["refresh_token"] = tokenData.RefreshToken
-	}
-	if tokenData.AccountID != "" {
-		auth.Metadata["account_id"] = tokenData.AccountID
-	}
-	if tokenData.Email != "" {
-		auth.Metadata["email"] = tokenData.Email
-	}
-	auth.Metadata["expired"] = tokenData.Expire
-	auth.Metadata["type"] = "codex"
-	auth.Metadata["last_refresh"] = time.Now().Format(time.RFC3339)
-
-	planType := strings.TrimSpace(tokenData.PlanType)
-	if planType == "" && tokenData.IDToken != "" {
-		if claims, errParse := codexauth.ParseJWTToken(tokenData.IDToken); errParse == nil && claims != nil {
-			planType = claims.GetPlanType()
-		}
-	}
-	if planType == "" {
-		planType = codexauth.DefaultPlanType
-	}
-	auth.Metadata["plan_type"] = planType
-	if auth.Attributes == nil {
-		auth.Attributes = make(map[string]string)
-	}
-	auth.Attributes["plan_type"] = planType
-
-	if _, errSave := store.Save(ctx, auth); errSave != nil {
+	// An ordinary credential save keeps the existing disk grant. Attach the
+	// refresh patch so a successful rotation can update the authoritative file.
+	auth.CodexRefreshPatch = codexauth.NewCredentialRefreshPatch(before, auth.Metadata, true, false)
+	savedPath, errSave := store.Save(ctx, auth)
+	if errSave != nil {
 		return "", false, fmt.Errorf("failed to save refreshed auth: %w", errSave)
 	}
-
-	return tokenData.AccessToken, true, nil
+	accessToken := metaStringValue(auth.Metadata, "access_token")
+	if savedPath == "" || accessToken == "" {
+		return "", false, fmt.Errorf("failed to persist refreshed auth")
+	}
+	return accessToken, true, nil
 }
 
 func fetchModels(ctx context.Context, auth *coreauth.Auth, accessToken, clientVersion string) ([]byte, int, error) {

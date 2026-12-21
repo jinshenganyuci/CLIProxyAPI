@@ -64,7 +64,19 @@ func RefreshCodexOuter(ctx context.Context, svc *codexauth.CodexAuth, auth *clip
 	auth.Metadata["type"] = "codex"
 	auth.Metadata["last_refresh"] = time.Now().Format(time.RFC3339)
 
+	storage, _ := auth.Storage.(*codexauth.CodexTokenStorage)
 	planType := strings.TrimSpace(td.PlanType)
+	if planType == "" && strings.TrimSpace(td.IDToken) == "" {
+		// A token rotation without a replacement ID token carries no new plan.
+		previous, _ := auth.Metadata["plan_type"].(string)
+		planType = strings.TrimSpace(previous)
+		if planType == "" {
+			planType = strings.TrimSpace(auth.Attributes["plan_type"])
+		}
+		if planType == "" && storage != nil {
+			planType = strings.TrimSpace(storage.PlanType)
+		}
+	}
 	if planType == "" && td.IDToken != "" {
 		if claims, errParse := codexauth.ParseJWTToken(td.IDToken); errParse == nil && claims != nil {
 			planType = claims.GetPlanType()
@@ -80,10 +92,13 @@ func RefreshCodexOuter(ctx context.Context, svc *codexauth.CodexAuth, auth *clip
 	}
 	clonedAttributes["plan_type"] = planType
 	auth.Attributes = clonedAttributes
-	if storage, ok := auth.Storage.(*codexauth.CodexTokenStorage); ok && storage != nil {
+	if storage != nil {
 		clonedStorage := *storage
-		svc.UpdateTokenStorage(&clonedStorage, td)
-		clonedStorage.PlanType = planType
+		// The shared receipt may serve multiple credentials. Resolve the plan
+		// in a local copy so the storage patch contains this credential's plan.
+		resolved := *td
+		resolved.PlanType = planType
+		svc.UpdateTokenStorage(&clonedStorage, &resolved)
 		auth.Storage = &clonedStorage
 	}
 	return true, nil

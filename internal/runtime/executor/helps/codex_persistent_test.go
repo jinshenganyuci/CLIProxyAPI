@@ -323,6 +323,54 @@ func TestCodexSDKPersistentUpdateTimeline(t *testing.T) {
 	}
 }
 
+func TestCodexSDKPersistentHistoryAfterModeSwitch(t *testing.T) {
+	const preserved = `{"type":"function_call","call_id":"call_keep","name":"clock","arguments":"{}"},{"type":"function_call_output","call_id":"call_keep","output":"kept"}`
+	for _, tc := range []struct {
+		name, history string
+	}{
+		{"clock only", `{"type":"clock_call","call_id":"ck_1"},{"type":"clock_call_output","call_id":"ck_1","output":"2026-08-11T10:00:00Z"}`},
+		{"escaped clock only", `{"type":"cl\u006fck_call","call_id":"ck_1"},{"type":"clock_\u0063all_output","call_id":"ck_1","output":"2026-08-11T10:00:00Z"}`},
+		{"escaped deadline", `{"type":"reasoning_\u0064eadline","deadline":"2026-08-11T10:00:00Z"}`},
+		{"custom clock only", ""},
+	} {
+		for _, cached := range []bool{false, true} {
+			t.Run(tc.name+"/cached="+strconv.FormatBool(cached), func(t *testing.T) {
+				input := preserved
+				if tc.history != "" {
+					input = tc.history + "," + input
+				} else {
+					input += `,{"role":"user","content":"clock_call reasoning_deadline"}`
+				}
+				raw := `{"reasoning":{"effort":"high"},"input":[` + input + `],"tools":[{"type":"clock"},{"type":"function","name":"clock"}],"tool_choice":{"type":"function","name":"clock"}}`
+				doc := ojson.NewDocString(raw)
+				var items []ojson.Result
+				if cached {
+					items = doc.Get("input").Array()
+				}
+				settings, updated, err := translateSDKPersistentDocWithItems(doc, items)
+				if err != nil || settings.seen || settings.active {
+					t.Fatalf("inactive replay settings = %+v, err = %v", settings, err)
+				}
+				if tc.history == "" {
+					if doc.String() != raw || !cached && updated != nil {
+						t.Fatalf("ordinary request modified: %s", doc.String())
+					}
+					return
+				}
+				if got := doc.Get("input").Raw; got != "["+preserved+"]" {
+					t.Fatalf("remaining input = %s", got)
+				}
+				if len(updated) != 2 || updated[0].Get("name").String() != "clock" || updated[1].Get("call_id").String() != "call_keep" {
+					t.Fatalf("remaining input items = %+v", updated)
+				}
+				if doc.Get("reasoning.effort").String() != "high" || doc.Get("tools.#").Int() != 1 || doc.Get("tools.0.name").String() != "clock" || doc.Get("tool_choice.name").String() != "clock" {
+					t.Fatalf("ordinary effort or custom clock changed: %s", doc.String())
+				}
+			})
+		}
+	}
+}
+
 func TestCodexSDKPersistentClockChoice(t *testing.T) {
 	for _, tc := range []struct {
 		choice, want string

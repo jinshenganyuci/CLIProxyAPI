@@ -1067,18 +1067,9 @@ func (h *Host) RefreshAuth(ctx context.Context, auth *coreauth.Auth) (refreshed 
 	if strings.TrimSpace(data.Prefix) == "" {
 		data.Prefix = auth.Prefix
 	}
-	if strings.TrimSpace(data.ProxyURL) == "" {
-		data.ProxyURL = auth.ProxyURL
-	}
-	if len(data.Metadata) == 0 {
-		data.Metadata = cloneAnyMap(auth.Metadata)
-	}
+	inheritRefreshAuthMetadataAndProxy(&data, auth)
 	if data.Metadata == nil {
 		data.Metadata = make(map[string]any)
-	}
-	// A partial metadata response must not turn the inherited route into a deletion.
-	if _, present := data.Metadata["proxy_url"]; !present && data.ProxyURL != "" {
-		data.Metadata["proxy_url"] = data.ProxyURL
 	}
 	if normalizeProviderID(auth.Provider) == "codex" {
 		// Credential identity is user-owned; token refresh must retain the current namespace.
@@ -1124,6 +1115,49 @@ func (h *Host) RefreshAuth(ctx context.Context, auth *coreauth.Auth) (refreshed 
 	next.CreatedAt = auth.CreatedAt
 	next.UpdatedAt = auth.UpdatedAt
 	return next, true, nil
+}
+
+// Inherit an omitted proxy in both representations used by the core refresh
+// merge. An explicit empty or null metadata value still clears the proxy.
+func inheritRefreshAuthMetadataAndProxy(data *pluginapi.AuthData, auth *coreauth.Auth) {
+	const key, legacyKey = "proxy_url", "proxy-url"
+	readProxy := func(metadata map[string]any) (any, bool) {
+		if proxy, present := metadata[key]; present {
+			return proxy, true
+		}
+		proxy, present := metadata[legacyKey]
+		return proxy, present
+	}
+	metadataProxy, explicit := readProxy(data.Metadata)
+	if len(data.Metadata) == 0 && auth != nil {
+		data.Metadata = cloneAnyMap(auth.Metadata)
+	} else {
+		data.Metadata = cloneAnyMap(data.Metadata)
+	}
+	proxyURL := strings.TrimSpace(data.ProxyURL)
+	if proxyURL == "" {
+		if explicit {
+			proxyURL, _ = metadataProxy.(string)
+		} else if auth != nil {
+			proxyURL = strings.TrimSpace(auth.ProxyURL)
+			if proxyURL == "" {
+				stored, _ := readProxy(auth.Metadata)
+				proxyURL, _ = stored.(string)
+			}
+		}
+	}
+	data.ProxyURL = strings.TrimSpace(proxyURL)
+	if !explicit && data.ProxyURL == "" {
+		return
+	}
+	if data.Metadata == nil {
+		data.Metadata = make(map[string]any)
+	}
+	if !explicit {
+		metadataProxy = data.ProxyURL
+	}
+	data.Metadata[key] = metadataProxy
+	delete(data.Metadata, legacyKey)
 }
 
 // explicitPortalHint must be resolved before merging existing auth fields.
@@ -1248,6 +1282,16 @@ func (s *pluginTokenStorage) SetMetadata(meta map[string]any) {
 	if rawChanged {
 		if cleaned, errMarshal := json.Marshal(raw); errMarshal == nil {
 			s.rawJSON = cleaned
+		}
+	}
+	// Once a managed proxy is cleared, an older storage snapshot must not
+	// restore it on a subsequent save.
+	if _, hadProxy := s.meta["proxy_url"]; hadProxy {
+		if _, hasProxy := meta["proxy_url"]; !hasProxy {
+			doc := ojson.NewDoc(s.rawJSON)
+			_ = doc.Delete("proxy_url")
+			_ = doc.Delete("proxy-url")
+			s.rawJSON = doc.Bytes()
 		}
 	}
 	s.meta = cloneAnyMap(meta)

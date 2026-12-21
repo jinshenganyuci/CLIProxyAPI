@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -211,7 +212,8 @@ func TestDuplexLocalBusyStreamErrorDoesNotCoolCredential(t *testing.T) {
 }
 
 func TestDuplexFollowupRechecksPluginPolicyWithoutRerouting(t *testing.T) {
-	for _, policy := range []string{"allow", "unhandled", "delegate", "other-auth", "binding-changed", "model-denied", "rpm-denied", "disabled-during-check", "replaced-during-check", "home-enabled-during-check"} {
+	const rejectBody = `{"error":{"code":"scheduler_rpm_limit","message":"Rate limited","resets_in_seconds":25}}`
+	for _, policy := range []string{"allow", "unhandled", "delegate", "other-auth", "binding-changed", "model-denied", "rpm-denied", "structured-rejection", "declined-exclusion", "delegated-exclusion", "direct-selection-ignores-exclusions", "delegate-other-exclusion", "disabled-during-check", "replaced-during-check", "home-enabled-during-check"} {
 		t.Run(policy, func(t *testing.T) {
 			m, executor, auths, models := newCredentialConcurrencyManager(t, 1, 3)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -231,7 +233,7 @@ func TestDuplexFollowupRechecksPluginPolicyWithoutRerouting(t *testing.T) {
 				if len(req.Candidates) != 1 || req.Candidates[0].ID != auths[0].ID || req.Model != models[0] || req.Options.Metadata[cliproxyexecutor.CallerScopeMetadataKey] != "synthetic-caller-scope" {
 					t.Fatalf("lost fixed credential/model/caller policy context: %+v", req)
 				}
-				if scheduler.calls == 1 {
+				if scheduler.calls == 1 || scheduler.calls == 3 {
 					return pluginapi.SchedulerPickResponse{Handled: true, AuthID: auths[0].ID}, true, nil
 				}
 				requireCredentialConcurrencySnapshot(t, m, auths[0].ID, 1, 3)
@@ -240,6 +242,19 @@ func TestDuplexFollowupRechecksPluginPolicyWithoutRerouting(t *testing.T) {
 					return pluginapi.SchedulerPickResponse{}, false, nil
 				case "delegate":
 					return pluginapi.SchedulerPickResponse{Handled: true, DelegateBuiltin: pluginapi.SchedulerBuiltinFillFirst}, true, nil
+				case "structured-rejection":
+					return pluginapi.SchedulerPickResponse{
+						Handled: true, Reject: true, AuthID: auths[0].ID, RejectCode: "scheduler_rpm_limit",
+						RejectHTTPStatus: http.StatusTooManyRequests, RejectRetryAfterSeconds: 25, RejectBody: []byte(rejectBody),
+					}, true, nil
+				case "declined-exclusion":
+					return pluginapi.SchedulerPickResponse{ExcludeCandidates: []string{" " + auths[0].ID + " "}}, false, nil
+				case "delegated-exclusion":
+					return pluginapi.SchedulerPickResponse{Handled: true, DelegateBuiltin: pluginapi.SchedulerBuiltinFillFirst, ExcludeCandidates: []string{auths[0].ID}}, true, nil
+				case "direct-selection-ignores-exclusions":
+					return pluginapi.SchedulerPickResponse{Handled: true, AuthID: auths[0].ID, ExcludeCandidates: []string{auths[0].ID}}, true, nil
+				case "delegate-other-exclusion":
+					return pluginapi.SchedulerPickResponse{Handled: true, DelegateBuiltin: pluginapi.SchedulerBuiltinFillFirst, ExcludeCandidates: []string{"different-credential"}}, true, nil
 				case "other-auth":
 					return pluginapi.SchedulerPickResponse{Handled: true, AuthID: "different-credential"}, true, nil
 				case "binding-changed":
@@ -278,7 +293,7 @@ func TestDuplexFollowupRechecksPluginPolicyWithoutRerouting(t *testing.T) {
 			}
 			admission.ReleaseInitial()
 			release, errFollowup := admission.Acquire(ctx)
-			allowed := policy == "allow" || policy == "unhandled" || policy == "delegate"
+			allowed := policy == "allow" || policy == "unhandled" || policy == "delegate" || policy == "direct-selection-ignores-exclusions" || policy == "delegate-other-exclusion"
 			if allowed {
 				if errFollowup != nil || release == nil {
 					t.Fatalf("valid same-credential policy rejected: %v", errFollowup)
@@ -296,6 +311,29 @@ func TestDuplexFollowupRechecksPluginPolicyWithoutRerouting(t *testing.T) {
 				t.Fatalf("scheduler calls=%d, want initial + exactly one follow-up check", scheduler.calls)
 			}
 			requireCredentialConcurrencySnapshot(t, m, auths[0].ID, 0, 3)
+			switch policy {
+			case "structured-rejection":
+				var reject *schedulerRejectionError
+				if !isSchedulerRejectError(errFollowup) || !errors.As(errFollowup, &reject) || reject.StatusCode() != http.StatusTooManyRequests || reject.ErrorCode() != "scheduler_rpm_limit" || string(reject.ResponseBody()) != rejectBody {
+					t.Fatalf("lost structured scheduler rejection: %v", errFollowup)
+				}
+				if got := SafeResponseHeaders(errFollowup).Get("Retry-After"); got != "25" {
+					t.Fatalf("Retry-After = %q, want 25", got)
+				}
+			case "declined-exclusion", "delegated-exclusion":
+				var denied *Error
+				if !errors.As(errFollowup, &denied) || denied.StatusCode() != http.StatusForbidden || denied.ErrorCode() != "auth_unavailable" {
+					t.Fatalf("unexpected bound credential exclusion: %v", errFollowup)
+				}
+			}
+			if policy == "structured-rejection" || policy == "declined-exclusion" || policy == "delegated-exclusion" {
+				if retryRelease, errRetry := admission.Acquire(ctx); errRetry != nil || retryRelease == nil {
+					t.Fatalf("bound credential remained blocked on the next turn: %v", errRetry)
+				} else {
+					retryRelease()
+				}
+				requireCredentialConcurrencySnapshot(t, m, auths[0].ID, 0, 3)
+			}
 			state, _ := m.GetByID(auths[0].ID)
 			if state.Failed != 0 || state.Quota.Exceeded || len(state.ModelStates) != 0 {
 				t.Fatalf("policy refusal changed provider state: %+v", state)

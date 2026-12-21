@@ -1,6 +1,10 @@
 package codex
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/MoeForge/moego/ojson"
+)
 
 func TestPlanRefreshPartialStoragePreservesCredentialFieldsUpgrade804(t *testing.T) {
 	storage := &CodexTokenStorage{
@@ -18,5 +22,24 @@ func TestPlanRefreshPartialStoragePreservesCredentialFieldsUpgrade804(t *testing
 	service.UpdateTokenStorage(storage, &CodexTokenData{AccessToken: "next-access", RefreshToken: "rotated-refresh", AccountID: "updated-account", IDToken: "updated-id", Email: "updated@example.test"})
 	if storage.RefreshToken != "rotated-refresh" || storage.AccountID != "updated-account" || storage.IDToken != "updated-id" || storage.Email != "updated@example.test" || storage.PlanType != DefaultPlanType {
 		t.Fatal("present rotated fields or native free fallback were not applied")
+	}
+}
+
+func TestRefreshReceiptRetainsStoredPlanWithoutReplacementID(t *testing.T) {
+	// Both current receipts and receipts created before the plan fix must
+	// leave the bound plan unchanged when no ID token was returned.
+	for _, raw := range []string{
+		`{"access_token":"rotated","refresh_token":"rotated-grant","expired":"2099-01-01T00:00:00Z"}`,
+		`{"access_token":"rotated","refresh_token":"rotated-grant","expired":"2099-01-01T00:00:00Z","plan_type":"free"}`,
+	} {
+		data, errDecode := decodeRefreshReceipt(ojson.ParseBytes([]byte(raw)))
+		if errDecode != nil {
+			t.Fatal(errDecode)
+		}
+		storage := &CodexTokenStorage{AccessToken: "old", RefreshToken: "old-grant", PlanType: "team"}
+		(&CodexAuth{}).UpdateTokenStorage(storage, data)
+		if storage.PlanType != "team" || storage.AccessToken != "rotated" || storage.RefreshToken != "rotated-grant" {
+			t.Fatal("receipt without ID failed rotation or replaced the stored plan")
+		}
 	}
 }

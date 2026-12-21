@@ -15,9 +15,12 @@ func TestSessionAffinityNeverPreservesLocalConcurrencyAndCancelRelease(t *testin
 	for _, tc := range []struct {
 		name, mode       string
 		weighted, pinned bool
+		perModelNever    bool
 	}{
 		{name: "single-selection", mode: "single-selection"},
 		{name: "mixed-execution", mode: "mixed-execution"},
+		{name: "quota-model-never-single-selection", mode: "single-selection", perModelNever: true},
+		{name: "quota-model-never-mixed-execution", mode: "mixed-execution", perModelNever: true},
 		{name: "weighted-pinned-single-selection", mode: "single-selection", weighted: true, pinned: true},
 		{name: "weighted-mixed-execution", mode: "mixed-execution", weighted: true},
 	} {
@@ -28,9 +31,12 @@ func TestSessionAffinityNeverPreservesLocalConcurrencyAndCancelRelease(t *testin
 			if tc.weighted {
 				fallback = &WeightedRoundRobinSelector{}
 			}
-			affinity := NewSessionAffinitySelectorWithConfig(SessionAffinityConfig{
-				Fallback: fallback, TTL: time.Hour, RebindOn: SessionAffinityRebindOnNever,
-			})
+			cfg := SessionAffinityConfig{Fallback: fallback, TTL: time.Hour, RebindOn: SessionAffinityRebindOnNever}
+			if tc.perModelNever {
+				cfg.RebindOn = SessionAffinityRebindOnQuota
+				cfg.RebindOnModels = []string{models[0]}
+			}
+			affinity := NewSessionAffinitySelectorWithConfig(cfg)
 			defer affinity.Stop()
 			manager.SetSelector(affinity)
 			options := func(block bool) cliproxyexecutor.Options {

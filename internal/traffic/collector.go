@@ -43,6 +43,7 @@ type Collector struct {
 	readNetwork                     func(string) (NetworkSample, error)
 	mu                              sync.RWMutex
 	keys                            map[string]*keyRecord
+	businessMu                      sync.RWMutex // Protects checkpoint snapshots against concurrent accounting.
 	pendingDeletes                  map[string]struct{}
 	salt                            []byte
 	startedAt                       time.Time
@@ -206,6 +207,8 @@ func (c *Collector) bindIdentity(identity Identity) *keyRecord {
 }
 
 func (c *Collector) addBusiness(key *keyRecord, day int64, index int, rx, tx uint64) {
+	c.businessMu.RLock()
+	defer c.businessMu.RUnlock()
 	c.business.add(day, index, rx, tx)
 	if key == nil {
 		c.unattributed.add(day, index, rx, tx)
@@ -225,6 +228,26 @@ func (c *Collector) SyncPluginKeys(provider string, identities []Identity) {
 		c.syncKeys(provider, identities)
 	}
 }
+
+// RetireInactiveAccessGuardKeys removes absent Access Guard providers from the live
+// directory while retaining deleted-key history. Other plugin providers do not
+// necessarily expose a directory and are reconciled independently.
+func (c *Collector) RetireInactiveAccessGuardKeys(active map[string]struct{}) {
+	if c == nil || c.closed.Load() {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	day := dayNumber(c.now())
+	for _, record := range c.keys {
+		if _, exists := active[record.provider]; !exists && !record.deleted && strings.HasPrefix(record.provider, "plugin:access-guard:") {
+			record.deleted = true
+			record.deletedDay = day
+			record.data.version.Add(1)
+		}
+	}
+}
+
 func (c *Collector) syncKeys(provider string, identities []Identity) {
 	if c == nil || c.closed.Load() {
 		return

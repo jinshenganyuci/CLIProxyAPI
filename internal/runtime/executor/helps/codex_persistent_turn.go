@@ -60,11 +60,18 @@ func (turn *CodexPersistentTurn) key(req cliproxyexecutor.Request, opts cliproxy
 
 func firstPersistentToolCall(items []ojson.Result) string {
 	for _, item := range items {
-		switch item.Get("type").String() {
-		case "function_call", "custom_tool_call", "computer_call", "shell_call", "apply_patch_call":
-			if id := item.Get("call_id"); id.Type == ojson.String && id.String() != "" {
-				return id.String()
-			}
+		if id := persistentToolCallID(item); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+func persistentToolCallID(item ojson.Result) string {
+	switch item.Get("type").String() {
+	case "function_call", "custom_tool_call", "computer_call", "shell_call", "apply_patch_call":
+		if id := item.Get("call_id"); id.Type == ojson.String {
+			return id.String()
 		}
 	}
 	return ""
@@ -77,11 +84,45 @@ func (turn *CodexPersistentTurn) RememberToolCall(completed []byte) {
 	persistentClock.rememberToolCall(turn, completed)
 }
 
+// RememberToolCallWithOutputItems also checks separately streamed output items
+// when the completion does not contain a tool call. It leaves the response intact.
+func (turn *CodexPersistentTurn) RememberToolCallWithOutputItems(completed []byte, itemsByIndex map[int64][]byte, fallback [][]byte) {
+	persistentClock.rememberToolCallWithOutputItems(turn, completed, itemsByIndex, fallback)
+}
+
 func (c *codexPersistentClock) rememberToolCall(turn *CodexPersistentTurn, completed []byte) {
+	c.rememberToolCallWithOutputItems(turn, completed, nil, nil)
+}
+
+func (c *codexPersistentClock) rememberToolCallWithOutputItems(turn *CodexPersistentTurn, completed []byte, itemsByIndex map[int64][]byte, fallback [][]byte) {
 	if turn == nil || turn.started.IsZero() {
 		return
 	}
-	id := firstPersistentToolCall(ojson.GetBytesNoCopy(completed, "response.output").Array())
+	var id string
+	if output := ojson.GetBytesNoCopy(completed, "response.output"); output.IsArray() {
+		output.ForEach(func(_, item ojson.Result) bool {
+			id = persistentToolCallID(item)
+			return id == ""
+		})
+	}
+	if id == "" {
+		var firstIndex int64
+		for index, item := range itemsByIndex {
+			if id != "" && index >= firstIndex {
+				continue
+			}
+			if candidate := persistentToolCallID(ojson.ParseBytes(item)); candidate != "" {
+				id, firstIndex = candidate, index
+			}
+		}
+	}
+	if id == "" {
+		for _, item := range fallback {
+			if id = persistentToolCallID(ojson.ParseBytes(item)); id != "" {
+				break
+			}
+		}
+	}
 	if id == "" {
 		return
 	}

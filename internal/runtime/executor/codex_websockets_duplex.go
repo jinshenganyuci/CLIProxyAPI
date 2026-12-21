@@ -32,6 +32,74 @@ func (e *codexDuplexConnectionError) Error() string         { return e.cause.Err
 func (e *codexDuplexConnectionError) Unwrap() error         { return e.cause }
 func (e *codexDuplexConnectionError) IsRequestScoped() bool { return true }
 
+func codexDuplexAdmissionErrorPayload(err error) []byte {
+	statusCode, code, message := http.StatusServiceUnavailable, "request_rejected", err.Error()
+	var status interface{ StatusCode() int }
+	if errors.As(err, &status) && status.StatusCode() >= 400 && status.StatusCode() <= 599 {
+		statusCode = status.StatusCode()
+	}
+	var coded interface{ ErrorCode() string }
+	if errors.As(err, &coded) && coded.ErrorCode() != "" {
+		code = coded.ErrorCode()
+	}
+	frame := ojson.NewDocString(`{"type":"error","error":{}}`)
+	_ = frame.Set("status", statusCode)
+	if cliproxyauth.IsExplicitSchedulerRejection(err) {
+		var authErr *cliproxyauth.Error
+		if errors.As(err, &authErr) && authErr.Message != "" {
+			message = authErr.Message
+		}
+		var body interface{ ResponseBody() []byte }
+		if errors.As(err, &body) {
+			raw := ojson.ParseBytes(body.ResponseBody())
+			inner := raw.Get("error")
+			if !inner.Exists() {
+				inner = raw.Get("response.error")
+			}
+			if !inner.Exists() {
+				inner = raw
+			}
+			if inner.IsObject() {
+				_ = frame.SetRawBytes("error", []byte(inner.Raw))
+			}
+		}
+	}
+	if frame.Get("error.type").String() == "" {
+		_ = frame.Set("error.type", "request_rejected")
+	}
+	if frame.Get("error.code").String() == "" {
+		_ = frame.Set("error.code", code)
+	}
+	if frame.Get("error.message").String() == "" {
+		_ = frame.Set("error.message", message)
+	}
+	if retryAfter := cliproxyauth.SafeResponseHeaders(err).Get("Retry-After"); retryAfter != "" {
+		_ = frame.Set("headers.Retry-After", retryAfter)
+	}
+	return frame.Bytes()
+}
+
+// codexDuplexImageUsage retains only the request fields needed to account for
+// image output after the full request body is dropped from the response state.
+type codexDuplexImageUsage struct {
+	model     string
+	requested *coreusage.ImageDetails
+}
+
+func (e *codexWebsocketPrepared) publishDuplexImageUsage(ctx context.Context, reporter *helps.UsageReporter, completed []byte, items map[int64][]byte, fallback [][]byte) {
+	if e.duplexImageUsage == nil {
+		publishCodexImageToolUsageWithOutputItems(ctx, reporter, e.clientBody, completed, items, fallback)
+		return
+	}
+	detail, ok := helps.ParseCodexImageToolUsageWithOutputItems(nil, completed, items, fallback)
+	if !ok {
+		return
+	}
+	detail.RequestedImageDetails = e.duplexImageUsage.requested.Clone()
+	reporter.EnsurePublished(ctx)
+	reporter.PublishAdditionalModel(ctx, e.duplexImageUsage.model, detail)
+}
+
 // streamCodexDuplex owns the already authenticated socket until downstream
 // disconnect. A response terminal event is not a connection terminal event:
 // accepted steering may produce a successor or wait for client tool results.
@@ -230,25 +298,8 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				// race cancellation with a spurious local capacity rejection.
 				return false
 			}
-			statusCode, code := http.StatusServiceUnavailable, "request_rejected"
-			var status interface{ StatusCode() int }
-			if errors.As(err, &status) && status.StatusCode() >= 400 && status.StatusCode() <= 599 {
-				statusCode = status.StatusCode()
-			}
-			var authErr *cliproxyauth.Error
-			if errors.As(err, &authErr) && authErr.Code != "" {
-				code = authErr.Code
-			}
-			var coded interface{ ErrorCode() string }
-			if errors.As(err, &coded) && coded.ErrorCode() != "" {
-				code = coded.ErrorCode()
-			}
-			payload, _ := json.Marshal(map[string]any{
-				"type": "error", "status": statusCode,
-				"error": map[string]string{"type": "request_rejected", "code": code, "message": err.Error()},
-			})
 			select {
-			case out <- cliproxyexecutor.StreamChunk{Payload: payload}:
+			case out <- cliproxyexecutor.StreamChunk{Payload: codexDuplexAdmissionErrorPayload(err)}:
 				consumedPayload = nil
 				return true
 			case <-streamCtx.Done():
@@ -1159,6 +1210,12 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				// In-flight steering pins its parent's settings independently of this window.
 				snapshot := *current
 				snapshot.originalPayload, snapshot.upstreamBody, snapshot.wsHeaders = nil, nil, nil
+				if snapshot.duplexImageUsage == nil {
+					snapshot.duplexImageUsage = &codexDuplexImageUsage{
+						model:     codexImageGenerationToolModel(current.clientBody),
+						requested: helps.ParseRequestImageDetails(current.clientBody),
+					}
+				}
 				snapshotDoc := ojson.NewDoc([]byte("{}"))
 				if reasoning := ojson.GetBytesNoCopy(current.clientBody, "reasoning"); reasoning.Exists() {
 					_ = snapshotDoc.SetRawBytes("reasoning", []byte(reasoning.Raw))
@@ -1428,13 +1485,13 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				if eventState != nil && !eventPrepared.preserveNativeOutput {
 					payload = patchCodexCompletedOutput(payload, eventState.output, eventState.fallback)
 				}
-				if eventType != "response.incomplete" {
-					cacheCodexReasoningReplayFromCompleted(eventPrepared.replayScope, payload)
-				}
 				var outputItems map[int64][]byte
 				var outputFallback [][]byte
 				if eventState != nil {
 					outputItems, outputFallback = eventState.output, eventState.fallback
+				}
+				if eventType != "response.incomplete" {
+					cacheCodexReasoningReplayFromCompletedWithOutputItems(eventPrepared.replayScope, payload, outputItems, outputFallback)
 				}
 				if detail, ok := helps.ParseCodexUsageWithOutputItems(payload, outputItems, outputFallback); ok {
 					eventReporter.Publish(ctx, detail)
@@ -1444,7 +1501,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				if eventState != nil {
 					eventState.complete = true
 				}
-				publishCodexImageToolUsageWithOutputItems(ctx, eventReporter, eventPrepared.clientBody, payload, outputItems, outputFallback)
+				eventPrepared.publishDuplexImageUsage(ctx, eventReporter, payload, outputItems, outputFallback)
 				if e.duplexStateObserver != nil {
 					e.duplexStateObserver("terminal_pending", false)
 				}

@@ -485,7 +485,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 			sess.rememberEffort(conn, payload, effortUpdate)
 			payload = patchCodexCompletedOutput(payload, outputItemsByIndex, outputItemsFallback)
 			if eventType != "response.incomplete" {
-				cacheCodexReasoningReplayFromCompleted(replayScope, payload)
+				cacheCodexReasoningReplayFromCompletedWithOutputItems(replayScope, payload, outputItemsByIndex, outputItemsFallback)
 			}
 			if detail, ok := helps.ParseCodexUsageWithOutputItems(payload, outputItemsByIndex, outputItemsFallback); ok {
 				reporter.Publish(ctx, detail)

@@ -879,7 +879,13 @@ func shortenCodexReplayCallIDIfNeeded(id string) string {
 }
 
 func cacheCodexReasoningReplayFromCompleted(scope codexReasoningReplayScope, completedData []byte) {
-	scope.persistent.RememberToolCall(completedData)
+	cacheCodexReasoningReplayFromCompletedWithOutputItems(scope, completedData, nil, nil)
+}
+
+func cacheCodexReasoningReplayFromCompletedWithOutputItems(scope codexReasoningReplayScope, completedData []byte, itemsByIndex map[int64][]byte, fallback [][]byte) {
+	if scope.persistent != nil {
+		scope.persistent.RememberToolCallWithOutputItems(completedData, itemsByIndex, fallback)
+	}
 	if !scope.valid() {
 		return
 	}

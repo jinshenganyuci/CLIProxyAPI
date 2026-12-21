@@ -242,3 +242,48 @@ func TestTrafficManagementReadFiltersAndRejectsInvalidQueries(t *testing.T) {
 		t.Fatal("zero-traffic key missing")
 	}
 }
+
+func TestTrafficDirectoryRetiresInactiveAccessGuardProviders(t *testing.T) {
+	collector := newTrafficAPITestCollector(t)
+	const active = "plugin:access-guard:test"
+	const old = "plugin:access-guard:old"
+	const other = "plugin:other:directory"
+	for _, provider := range []string{active, old, other} {
+		collector.SyncPluginKeys(provider, []traffic.Identity{{Key: "fixture-" + provider}})
+	}
+	meter := collector.NewMeter()
+	meter.Bind(traffic.Identity{Provider: old, Key: "fixture-" + old})
+	meter.AddRx(traffic.HTTP, 11)
+	manager := sdkaccess.NewManager()
+	manager.SetProviders([]sdkaccess.Provider{trafficReplayAuthProvider{}})
+	cfg := &config.Config{}
+	cfg.APIKeys = []string{"fixture-native"}
+	server := &Server{cfg: cfg, accessManager: manager}
+	// A provider can still be active when its directory is unavailable. A
+	// sync in that state should only retire providers absent from the snapshot.
+	server.syncTrafficKeys(t.Context(), collector)
+	rows := collector.Keys(traffic.KeyQuery{})
+	if rows.Total != 3 {
+		t.Fatalf("active Access Guard, native and unrelated plugin should remain visible: %+v", rows)
+	}
+	rows = collector.Keys(traffic.KeyQuery{IncludeDeleted: true})
+	if rows.Total != 4 {
+		t.Fatalf("retirement removed historical rows: %+v", rows)
+	}
+	for _, row := range rows.Keys {
+		if row.Deleted != (row.Provider == old) || (row.Provider == old && row.Traffic.Total.RxBytes != 11) {
+			t.Fatalf("incorrect retirement or historical counter: %+v", row)
+		}
+	}
+	manager.SetProviders(nil)
+	server.syncTrafficKeys(t.Context(), collector)
+	rows = collector.Keys(traffic.KeyQuery{})
+	if rows.Total != 2 {
+		t.Fatalf("only native and unrelated plugin keys should remain active: %+v", rows)
+	}
+	for _, row := range rows.Keys {
+		if row.Provider == active || row.Provider == old {
+			t.Fatalf("inactive Access Guard key remained live: %+v", row)
+		}
+	}
+}

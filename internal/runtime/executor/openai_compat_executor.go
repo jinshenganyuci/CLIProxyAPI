@@ -647,6 +647,8 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 				return true
 			}
 			if !isDone {
+				// Observe the assembled event once, including usage in error events.
+				streamUsage.ObserveOpenAIStream(dataPayload)
 				if streamErr, isError := openAICompatStreamDataError(dataPayload, eventName); isError {
 					publishStreamError(streamErr, true)
 					return true
@@ -656,9 +658,7 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 				}
 			}
 
-			// Observe complete upstream frames before translation or downstream backpressure.
 			if !isDone && len(dataLines) > 1 {
-				streamUsage.ObserveOpenAIStream(dataPayload)
 				// Passthrough translators and downstream Chat writers frame each
 				// payload once. Keep validated JSON on one data line without
 				// changing string escapes or decoding numeric values.
@@ -684,7 +684,6 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 		for scanner.Scan() {
 			line := scanner.Bytes()
 			helps.AppendAPIResponseChunk(ctx, e.cfg, line)
-			streamUsage.ObserveOpenAIStream(line)
 			trimmedLine := bytes.TrimSpace(line)
 			if len(trimmedLine) == 0 {
 				if processFrame() {
@@ -704,13 +703,22 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 				continue
 			}
 			if bytes.HasPrefix(trimmedLine, []byte("{")) || bytes.HasPrefix(trimmedLine, []byte("[")) {
+				if json.Valid(trimmedLine) {
+					streamUsage.ObserveOpenAIStream(trimmedLine)
+				}
 				publishStreamError(statusErr{code: http.StatusBadGateway, msg: string(trimmedLine)}, true)
 				break
 			}
 		}
 		errScan := scanner.Err()
-		if errScan == nil && !seenDone && !streamFailed && !streamAborted && len(frameData) > 0 {
-			_ = processFrame()
+		if !seenDone && !streamFailed && !streamAborted && len(frameData) > 0 {
+			if errScan == nil {
+				_ = processFrame()
+			} else if payload := bytes.TrimSpace(bytes.Join(frameData, []byte("\n"))); json.Valid(payload) {
+				// A read error can follow complete JSON before its event separator.
+				// Retain observed usage without forwarding the interrupted event.
+				streamUsage.ObserveOpenAIStream(payload)
+			}
 		}
 		if !streamFailed && !streamAborted && deliverTranslated(helps.FinalizeApplyPatchStream(param)) {
 			return

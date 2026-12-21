@@ -1695,12 +1695,7 @@ func (a *executorAdapter) Refresh(ctx context.Context, auth *coreauth.Auth) (ref
 	if strings.TrimSpace(data.Prefix) == "" && auth != nil {
 		data.Prefix = auth.Prefix
 	}
-	if strings.TrimSpace(data.ProxyURL) == "" && auth != nil {
-		data.ProxyURL = auth.ProxyURL
-	}
-	if len(data.Metadata) == 0 && auth != nil {
-		data.Metadata = cloneAnyMap(auth.Metadata)
-	}
+	inheritRefreshAuthMetadataAndProxy(&data, auth)
 	if len(data.Attributes) == 0 {
 		if auth != nil {
 			data.Attributes = cloneStringMap(auth.Attributes)

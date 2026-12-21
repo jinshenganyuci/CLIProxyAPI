@@ -254,6 +254,11 @@ func (r *Registry) TranslateRequestEnvelope(ctx context.Context, from, to Format
 // in-place *ojson.Doc. When a doc-native transform is registered and no plugin
 // hooks are installed, intermediate full-body serialization is avoided.
 func (r *Registry) TranslateRequestEnvelopeDoc(ctx context.Context, from, to Format, req RequestEnvelope) RequestDocEnvelope {
+	// Preserve the byte API's rejection contract even when no route exists:
+	// neither model normalization nor plugins may rewrite a rejected request.
+	if req.Err != nil {
+		return requestDocFromEnvelope(req)
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -270,9 +275,7 @@ func (r *Registry) TranslateRequestEnvelopeDoc(ctx context.Context, from, to For
 	r.mu.RUnlock()
 
 	requestNormalizerActive := hasActiveRequestNormalizer(hooks)
-	// Pre-existing rejections must follow the same short circuit as the byte
-	// path. Keep the unregistered model-normalization fallback below intact.
-	if fnDoc != nil && !requestNormalizerActive && req.Err == nil {
+	if fnDoc != nil && !requestNormalizerActive {
 		summaryConfig := thinking.ExtractTranslatedSummaryConfig(req.Body, from.String(), to.String())
 		out := fnDoc(ctx, req)
 		if out.Model == "" {
@@ -323,7 +326,10 @@ func (r *Registry) TranslateRequestEnvelopeDoc(ctx context.Context, from, to For
 		}
 	}
 
-	translated := r.TranslateRequestEnvelope(ctx, from, to, req)
+	return requestDocFromEnvelope(r.TranslateRequestEnvelope(ctx, from, to, req))
+}
+
+func requestDocFromEnvelope(translated RequestEnvelope) RequestDocEnvelope {
 	return RequestDocEnvelope{
 		Format:                      translated.Format,
 		Model:                       translated.Model,

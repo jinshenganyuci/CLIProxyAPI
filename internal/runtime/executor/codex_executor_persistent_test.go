@@ -1,14 +1,17 @@
 package executor
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -47,6 +50,72 @@ func TestCodexPersistentRequiresSDKSettings(t *testing.T) {
 }
 
 const persistentSDKSettings = `"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}},"tools":[{"type":"clock"}]`
+
+func TestCodexSDKPersistentNativeHTTPStreamRemembersSeparateToolCalls(t *testing.T) {
+	const model, caller = "gpt-6.3-astra", "persistent-http-stream-caller"
+	store, err := kvstore.OpenBoltStore(filepath.Join(t.TempDir(), "persistent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if errClose := store.Close(); errClose != nil {
+			t.Error(errClose)
+		}
+	}()
+	previous := kvstore.RegisterHomeProvider(func() (kvstore.KVClient, bool, error) { return store, true, nil })
+	defer kvstore.RegisterHomeProvider(previous)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, event := range []string{
+			`{"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","call_id":"call_second","name":"run","arguments":"{}"}}`,
+			`{"type":"response.output_item.done","item":{"type":"function_call","call_id":"call_unindexed","name":"run","arguments":"{}"}}`,
+			`{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"call_first","name":"run","arguments":"{}"}}`,
+			`{"type":"response.completed","response":{"id":"resp_test","status":"completed","output":[]}}`,
+		} {
+			_, _ = io.WriteString(w, "data: "+event+"\n\n")
+		}
+	}))
+	defer server.Close()
+
+	req := cliproxyexecutor.Request{Model: model, Payload: []byte(`{"input":"review",` + persistentSDKSettings + `}`)}
+	headers := make(http.Header)
+	headers.Set(codexResponsesLiteHeader, "true")
+	opts := cliproxyexecutor.Options{
+		SourceFormat: sdktranslator.FormatOpenAIResponse,
+		Headers:      headers,
+		Metadata:     map[string]any{cliproxyexecutor.CallerScopeMetadataKey: caller},
+	}
+	result, err := NewCodexExecutor(&config.Config{}).ExecuteStream(t.Context(), codexOAuthTestAuth(server.URL), req, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawCompletion := false
+	for chunk := range result.Chunks {
+		if chunk.Err != nil {
+			t.Fatal(chunk.Err)
+		}
+		for _, line := range bytes.Split(chunk.Payload, []byte("\n")) {
+			event, ok := bytes.CutPrefix(bytes.TrimSpace(line), dataTag)
+			if ok && ojson.GetBytesNoCopy(event, "type").String() == "response.completed" {
+				sawCompletion = true
+				if out := ojson.GetBytesNoCopy(event, "response.output").Raw; out != "[]" {
+					t.Fatalf("native output changed: %s", out)
+				}
+			}
+		}
+	}
+	if !sawCompletion {
+		t.Fatal("native stream lost its completion event")
+	}
+	prefix := "cpa:codex:persistent:call:v1:" + kvstore.HashKeyPart(caller) + ":" + kvstore.HashKeyPart(model) + ":"
+	for _, callID := range []string{"call_first", "call_second", "call_unindexed"} {
+		_, found, errGet := store.KVGet(t.Context(), prefix+kvstore.HashKeyPart(callID))
+		if errGet != nil || found != (callID == "call_first") {
+			t.Fatalf("deadline recorded for %s = %v, error = %v", callID, found, errGet)
+		}
+	}
+}
 
 func TestCodexSDKPersistentRouting(t *testing.T) {
 	const model = "gpt-6.3-astra"

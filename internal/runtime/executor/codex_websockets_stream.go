@@ -588,7 +588,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 					completedPayload = patchCodexCompletedOutput(completedPayload, outputItemsByIndex, outputItemsFallback)
 				}
 				if eventType != "response.incomplete" {
-					cacheCodexReasoningReplayFromCompleted(replayScope, completedPayload)
+					cacheCodexReasoningReplayFromCompletedWithOutputItems(replayScope, completedPayload, outputItemsByIndex, outputItemsFallback)
 				}
 				if detail, ok := helps.ParseCodexUsageWithOutputItems(completedPayload, outputItemsByIndex, outputItemsFallback); ok {
 					reporter.Publish(ctx, detail)
@@ -885,7 +885,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 					completedPayload = patchCodexCompletedOutput(completedPayload, outputItemsByIndex, outputItemsFallback)
 				}
 				if eventType != "response.incomplete" {
-					cacheCodexReasoningReplayFromCompleted(replayScope, completedPayload)
+					cacheCodexReasoningReplayFromCompletedWithOutputItems(replayScope, completedPayload, outputItemsByIndex, outputItemsFallback)
 				}
 				if detail, ok := helps.ParseCodexUsageWithOutputItems(completedPayload, outputItemsByIndex, outputItemsFallback); ok {
 					reporter.Publish(ctx, detail)
@@ -967,6 +967,7 @@ type codexWebsocketPrepared struct {
 	multiAgentV2Conflict bool
 	sessionInstructions  helps.CodexInstructionTurn
 	sessionReceipt       helps.CodexInstructionReceipt
+	duplexImageUsage     *codexDuplexImageUsage
 
 	// Immutable pre-payload JSON value for duplex inheritance; never rebuild from clientBody.
 	// An empty Go string means absent, not an explicitly empty JSON string.

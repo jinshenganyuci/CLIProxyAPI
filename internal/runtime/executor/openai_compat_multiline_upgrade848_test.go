@@ -2,8 +2,8 @@ package executor
 
 import (
 	"bytes"
+	"context"
 	"fmt"
-	"github.com/MoeForge/moego/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -18,7 +19,9 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
 	auth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 // The real Chat handler frames each translated JSON chunk once. Legal multiline
@@ -138,5 +141,68 @@ func TestV848OpenAICompatMultilineSSESurvivesChatWriter(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestOpenAICompatErrorEventRetainsUsageWithoutDoubleCounting(t *testing.T) {
+	const image = `data: {"type":"image_generation.completed"}` + "\n"
+	const failed = `{"error":{"message":"upstream failed"},"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}}`
+	splitFailure := strings.Replace(failed, `"usage":`, "\"usage\":\ndata: ", 1)
+	for _, tc := range []struct {
+		name        string
+		wire        string
+		readFailure bool
+	}{
+		{name: "single line", wire: image + "\ndata: " + failed + "\n\n"},
+		{name: "multiple lines", wire: image + "\ndata: " + splitFailure + "\n\n"},
+		{name: "empty second data field", wire: image + "data:\n\ndata: " + splitFailure + "\n\n"},
+		{name: "read error before event separator", wire: image + "\ndata: " + splitFailure + "\n", readFailure: true},
+		{name: "bare JSON error body", wire: image + "\n" + failed + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := &providerV810UsageCapture{authID: t.Name(), records: make(chan usage.Record, 8)}
+			usage.RegisterNamedPlugin(t.Name(), capture)
+			t.Cleanup(func() { usage.RegisterNamedPlugin(t.Name(), antigravityUsageNoop{}) })
+			ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", issue6381RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				var body io.Reader = strings.NewReader(tc.wire)
+				if tc.readFailure {
+					body = &issue6381ReadError{chunks: [][]byte{[]byte(tc.wire)}}
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}},
+					Body:       io.NopCloser(body),
+					Request:    req,
+				}, nil
+			}))
+			exec := NewOpenAICompatExecutor("custom-compat", &config.Config{})
+			credential := &auth.Auth{ID: capture.authID, Provider: exec.Identifier(), Attributes: map[string]string{"base_url": "http://compat.test", "api_key": "synthetic"}}
+			req := cliproxyexecutor.Request{Model: "test", Payload: []byte(`{"messages":[{"role":"user","content":"test"}]}`)}
+			result, errExecute := exec.ExecuteStream(ctx, credential, req, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI, Stream: true})
+			if errExecute != nil {
+				t.Fatal(errExecute)
+			}
+			failures := 0
+			for chunk := range result.Chunks {
+				if chunk.Err != nil {
+					failures++
+					if tc.readFailure && !strings.Contains(chunk.Err.Error(), "synthetic upstream read error") {
+						t.Errorf("read error replaced by buffered frame: %v", chunk.Err)
+					}
+				}
+			}
+			if failures != 1 {
+				t.Errorf("stream errors=%d, want 1", failures)
+			}
+			records := providerV810UsageRecords(t, capture)
+			if len(records) != 1 {
+				t.Fatalf("usage records=%d, want 1", len(records))
+			}
+			record := records[0]
+			detail := record.Detail
+			if !record.Failed || detail.InputTokens != 12 || detail.OutputTokens != 8 || detail.TotalTokens != 20 || detail.ImageCount == nil || *detail.ImageCount != 1 {
+				t.Errorf("failure usage lost or double counted: %+v", record)
+			}
+		})
 	}
 }

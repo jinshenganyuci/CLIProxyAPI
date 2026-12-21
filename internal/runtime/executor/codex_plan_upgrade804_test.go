@@ -43,8 +43,8 @@ func TestCodexPlanRefreshPartialClaimsPreservesStorageAndLeaseUpgrade804(t *test
 	if errRefresh != nil {
 		t.Fatal(errRefresh)
 	}
-	if refreshed.Metadata["plan_type"] != "free" || refreshed.Attributes["plan_type"] != "free" {
-		t.Fatal("missing plan did not retain native free fallback")
+	if refreshed.Metadata["plan_type"] != "pro" || refreshed.Attributes["plan_type"] != "pro" {
+		t.Fatal("token rotation without an ID token replaced the existing plan")
 	}
 	for key, want := range map[string]string{"account_id": "old-account", "email": "old@example.test", "id_token": "old-id-token", "refresh_token": "new-mock-refresh-token", "proxy_url": proxyURL, "codex_identity_namespace": namespace} {
 		if refreshed.Metadata[key] != want {
@@ -67,8 +67,12 @@ func TestCodexPlanRefreshPartialClaimsPreservesStorageAndLeaseUpgrade804(t *test
 	if errDecode := json.Unmarshal(raw, &saved); errDecode != nil {
 		t.Fatal(errDecode)
 	}
-	if saved["plan_type"] != "free" || saved["account_id"] != "old-account" || saved["email"] != "old@example.test" || saved["codex_identity_namespace"] != namespace || saved["proxy_url"] != proxyURL || saved["id_token"] != "old-id-token" || saved["refresh_token"] != "new-mock-refresh-token" {
+	if saved["plan_type"] != "pro" || saved["account_id"] != "old-account" || saved["email"] != "old@example.test" || saved["codex_identity_namespace"] != namespace || saved["proxy_url"] != proxyURL || saved["id_token"] != "old-id-token" || saved["refresh_token"] != "new-mock-refresh-token" {
 		t.Fatal("accepted refresh did not persist plan and previous controls")
+	}
+	reloaded, errList := store.List(t.Context())
+	if errList != nil || len(reloaded) != 1 || reloaded[0].Metadata["plan_type"] != "pro" {
+		t.Fatalf("reloading the credential lost the persisted plan: %v", errList)
 	}
 	if inflight, limit := manager.CredentialConcurrencySnapshot(auth.ID); inflight != 1 || limit != 10 {
 		t.Fatalf("refresh detached active lease: %d/%d", inflight, limit)
