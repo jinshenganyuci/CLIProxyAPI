@@ -1,6 +1,26 @@
 # Codex OAuth 凭据独立身份方案
 
-当前修订为 `v8.0.59-codex-identity.2`，在已发布的 `v8.0.59-codex-identity.1`（`31e10a39fd4388c14c78204ac7d37d4c81b8abf6`）上新增流量统计，官方基线仍为 `v8.0.59`（`c5251b57b3fa5dcbc689f514f4aa166daacb4481`）。固定镜像标签为 `codex-identity-v8.0.59.2`；摘要、最终源码提交和本轮验收以 Release 附件为准。
+## v8.1.33 会话亲和性升级
+
+服务首次读取没有迁移标记的旧配置时，会一次性覆盖以下三项设置，并把迁移标记与设置一起保存。新安装也使用这些默认值。
+
+```yaml
+routing:
+  session-affinity: true
+  session-affinity-ttl: 336h
+  session-affinity-rebind-on: quota
+  session-affinity-defaults-version: 1
+```
+
+管理页中的「仅配额或认证错误」对应 `quota`。已绑定的凭据遇到配额、认证或模型不支持等错误时可以重新绑定。超时、5xx 等临时故障可能让当次请求使用其他凭据，原有绑定保留。针对特定模型配置的「从不」列表继续生效。336 小时等于 14 天，指定的是绑定的有效期。绑定可能因过期、进程重启等原因丢失。
+
+升级后可以在管理页修改或关闭亲和性。手工替换整个 YAML 时请保留 `session-affinity-defaults-version: 1`，否则下次启动会按旧配置再次迁移。只读挂载无法写回标记，需在挂载源中保存标记与自选值。Home 下发的配置仍由 Home 管理。
+
+亲和性控制凭据选择。为避免不同对话混用上下文，每个对话使用独立稳定的会话 ID，例如 `X-Session-ID`。不要跨对话复用会话 ID、响应引用或历史。多用户部署仍需独立的密钥和访问控制。
+
+## v8.0.59 历史修订
+
+当时修订为 `v8.0.59-codex-identity.2`，在已发布的 `v8.0.59-codex-identity.1`（`31e10a39fd4388c14c78204ac7d37d4c81b8abf6`）上新增流量统计，官方基线仍为 `v8.0.59`（`c5251b57b3fa5dcbc689f514f4aa166daacb4481`）。固定镜像标签为 `codex-identity-v8.0.59.2`；摘要、最终源码提交和本轮验收以 Release 附件为准。
 
 ## v8.0.59 二次修订：流量统计
 

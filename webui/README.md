@@ -31,6 +31,14 @@ notes, traffic totals and filters, credential identity, proxy choices, concurren
 limits, and OAuth dialog guards. Provider edits preserve explicit per-credential
 limits and use conditional configuration writes.
 
+In the v8.1.33 fork, the configuration editor and routing board display session
+affinity as enabled by default. The editor shows a default binding lifetime of
+`336h` (14 days) and a default rebind condition of Quota or auth errors. The server
+applies those values in a one-time configuration upgrade. Users can then disable
+affinity, change the lifetime, or select another rebind condition. Saves from
+the visual editor and routing board preserve the migration marker at
+`routing.session-affinity-defaults-version`.
+
 The v8.0.59.2 fork adds dashboard byte statistics through the authenticated v8
 `/observability/traffic` and `/observability/traffic/keys` endpoints. Container
 interface receive/send bytes remain global; client payload bytes can be filtered
@@ -397,23 +405,24 @@ The retained routing identity guard distinguishes keys, proxies, base URLs, pref
 and authentication indexes. Otherwise-identical duplicate credentials distinguished
 only by model configuration retain the existing positional-write limitation.
 
-Rebuild the asset from a clean checkout:
+Rebuild the asset from a clean checkout on the Debian build VM. Run the commands
+below from the CLIProxyAPI checkout.
 
 ```sh
 git clone https://github.com/router-for-me/Cli-Proxy-API-Management-Center.git management-center
 git -C management-center checkout --detach dab02725b6e834b3a4a7235e40255c24fffc3550
-git -C management-center apply ../webui/management-center-v1.29.7-credential-identity.patch
-docker run --rm -e VERSION=v1.29.7 \
+git -C management-center apply ../webui/management-center-v1.29.8-credential-identity.patch
+docker run --rm --platform linux/amd64 -e VERSION=v1.29.8 \
   -v "$PWD/management-center:/app" -w /app oven/bun:1.4.3 \
   sh -c 'bun install --frozen-lockfile && bun run verify'
 install -m 0644 management-center/dist/index.html static/management.html
 sha256sum static/management.html
 ```
 
-Expected SHA-256 for this source snapshot:
+The expected SHA-256 for this source snapshot is shown below.
 
 ```text
-1ba9519cfa19443e052bb0a5b0921ba179ae8540245e60d7653ef1ce4ff3e4a2
+853889b71b3ef65215a88ddb990140744ce0ac8f9dd7c83949b414755f67fd0b
 ```
 
 The Docker image sets `MANAGEMENT_STATIC_IMMUTABLE=true` so the upstream panel
