@@ -492,7 +492,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 			} else {
 				reporter.EnsurePublished(ctx)
 			}
-			publishCodexImageToolUsageWithOutputItems(ctx, reporter, body, payload, outputItemsByIndex, outputItemsFallback)
+			publishCodexImageToolUsageWithOutputItems(ctx, reporter, clientBody, payload, outputItemsByIndex, outputItemsFallback)
 			var param any
 			clientPayload := applyCodexIdentityExposeResponsePayload(payload, identityState)
 			out := sdktranslator.TranslateNonStream(ctx, to, responseFormat, req.Model, originalPayload, clientBody, clientPayload, &param)
