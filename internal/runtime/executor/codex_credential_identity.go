@@ -71,8 +71,8 @@ func applyCodexCredentialIdentityBodyDoc(cfg *config.Config, auth *cliproxyauth.
 		return state, nil
 	}
 	if promptCacheKey := strings.TrimSpace(doc.Get("prompt_cache_key").String()); promptCacheKey != "" {
-		state.originalPromptCacheKey = promptCacheKey
 		state.promptCacheKey = state.mapCredentialIdentity("session", promptCacheKey)
+		state.originalPromptCacheKey = state.reverseIdentities[state.promptCacheKey]
 		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", state.promptCacheKey)
 	}
 
@@ -183,7 +183,8 @@ func (state *codexIdentityConfuseState) mapCredentialIdentity(kind string, value
 	}
 	mapped := internalcodex.DeriveCredentialIdentity(state.credentialSnapshot.Namespace, kind, value)
 	state.forwardIdentities[key] = mapped
-	state.reverseIdentities[mapped] = value
+	// Values read from the request document can share its entire backing buffer.
+	state.reverseIdentities[mapped] = strings.Clone(value)
 	return mapped
 }
 

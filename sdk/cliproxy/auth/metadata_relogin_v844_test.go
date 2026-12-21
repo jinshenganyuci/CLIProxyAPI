@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"net/http"
 	"testing"
 	"time"
 )
@@ -99,5 +100,47 @@ func TestV844DurableReloginRecoversRefreshFailureAndPreservesControls(t *testing
 			release()
 			requireCredentialConcurrencySnapshot(t, m, base.ID, 0, 3)
 		})
+	}
+}
+
+func TestDurableReloginPublishesRecoveryWatermarks(t *testing.T) {
+	ctx := t.Context()
+	m, _, base := newMetadataControlsFixture(t, nil)
+	const model = "test-model"
+	base.Status = StatusError
+	base.Unavailable = true
+	base.LastError = &Error{HTTPStatus: http.StatusUnauthorized, Message: "unauthorized"}
+	base.StatusMessage = base.LastError.Message
+	base.ModelStates = map[string]*ModelState{
+		model: {Status: StatusError, Unavailable: true, LastError: cloneError(base.LastError)},
+	}
+	if _, errUpdate := m.Update(ctx, base); errUpdate != nil {
+		t.Fatal(errUpdate)
+	}
+	pendingSeq := m.nextExecutionSeq()
+	got, errRelogin := m.UpdateAndPersistMetadata(ctx, base.ID, func(candidate *Auth) error {
+		candidate.Metadata["access_token"] = "new-access"
+		candidate.Metadata["refresh_token"] = "new-refresh"
+		return nil
+	})
+	if errRelogin != nil {
+		t.Fatal(errRelogin)
+	}
+	if got.Unavailable || got.Status != StatusActive || got.availabilityRecoveredSeq != pendingSeq {
+		t.Fatalf("credential recovery = status %v, unavailable %v, sequence %d, want active at %d", got.Status, got.Unavailable, got.availabilityRecoveredSeq, pendingSeq)
+	}
+	if state := got.ModelStates[model]; state == nil || state.Unavailable || state.Status != StatusActive || state.availabilityRecoveredSeq != pendingSeq {
+		t.Fatalf("model recovery state = %+v, want active at %d", state, pendingSeq)
+	}
+	// A follow-up operator edit keeps the recovery fence already published by re-login.
+	got, errEdit := m.UpdateAndPersistMetadata(ctx, base.ID, func(candidate *Auth) error {
+		candidate.Metadata["concurrency_limit"] = 3
+		return nil
+	})
+	if errEdit != nil {
+		t.Fatal(errEdit)
+	}
+	if got.availabilityRecoveredSeq != pendingSeq || got.ModelStates[model] == nil || got.ModelStates[model].availabilityRecoveredSeq != pendingSeq {
+		t.Fatal("control edit discarded re-login recovery sequence")
 	}
 }

@@ -44,6 +44,17 @@ type CheckConfigRoutingSummary struct {
 	CredentialsByProvider   map[string]int `json:"credentials_by_provider"`
 	OAuthModelAliasChannels int            `json:"oauth_model_alias_channels"`
 	OAuthExcludedChannels   int            `json:"oauth_excluded_channels"`
+
+	SessionAffinityMigrationPending bool                                `json:"session_affinity_migration_pending"`
+	SessionAffinityAfterMigration   *CheckConfigSessionAffinitySettings `json:"session_affinity_after_migration,omitempty"`
+}
+
+// CheckConfigSessionAffinitySettings summarizes the effective startup migration values.
+type CheckConfigSessionAffinitySettings struct {
+	Enabled         bool   `json:"enabled"`
+	TTL             string `json:"ttl"`
+	RebindOn        string `json:"rebind_on"`
+	DefaultsVersion int    `json:"defaults_version"`
 }
 
 // CheckConfigSummary summarizes normalized non-secret configuration metadata.
@@ -395,7 +406,7 @@ func validateRoutingAndRoutes(cfg *config.Config, report *CheckConfigReport) Che
 		}
 	}
 
-	return CheckConfigRoutingSummary{
+	summary := CheckConfigRoutingSummary{
 		Strategy:                strategy,
 		SessionAffinity:         cfg.Routing.SessionAffinity,
 		CooldownStatusCode:      cfg.EffectiveCooldownStatusCode(),
@@ -405,6 +416,16 @@ func validateRoutingAndRoutes(cfg *config.Config, report *CheckConfigReport) Che
 		OAuthModelAliasChannels: len(cfg.OAuthModelAlias),
 		OAuthExcludedChannels:   len(cfg.OAuthExcludedModels),
 	}
+	if routing, pending := cfg.PreviewSessionAffinityMigration(); pending {
+		summary.SessionAffinityMigrationPending = true
+		summary.SessionAffinityAfterMigration = &CheckConfigSessionAffinitySettings{
+			Enabled:         routing.SessionAffinity,
+			TTL:             routing.SessionAffinityTTL,
+			RebindOn:        routing.SessionAffinityRebindOn,
+			DefaultsVersion: routing.SessionAffinityDefaultsVersion,
+		}
+	}
+	return summary
 }
 
 func validateProviderRoutes(cfg *config.Config, report *CheckConfigReport) {

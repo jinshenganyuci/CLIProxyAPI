@@ -115,7 +115,8 @@ func testCodexStreamLifetime(t *testing.T, buffered, useHTTP2, identity bool) {
 	if identity {
 		auth = codexCredentialIdentityTestAuth(auth.ID, "e2676468-960a-4d2b-b4d0-6304d3f83535")
 		auth.Attributes = map[string]string{"base_url": mock.URL}
-		auth.ProxyURL = "direct"
+		// A configured route takes precedence over the probe transport below.
+		auth.ProxyURL = ""
 	}
 	if _, err := mgr.Register(t.Context(), auth); err != nil {
 		t.Fatal(err)

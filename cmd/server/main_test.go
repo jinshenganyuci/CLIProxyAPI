@@ -28,6 +28,11 @@ func TestArgvEnablesBoolFlag(t *testing.T) {
 		{name: "check-config disabled explicitly", args: []string{"--check-config=false"}, flag: "check-config", want: false},
 		{name: "config value matching check-config flag name", args: []string{"-config", "-check-config"}, flag: "check-config", want: false},
 		{name: "google-ultra-login before check-config", args: []string{"-google-ultra-login", "-check-config", "-config", "config.yaml"}, flag: "check-config", want: true},
+		{name: "plugin bool before preflight", args: []string{"-plugin-bool", "--check-config"}, flag: "check-config", want: true},
+		{name: "plugin bool before config", args: []string{"-plugin-bool", "-config", "config.yaml", "-check-config=true"}, flag: "check-config", want: true},
+		{name: "plugin value inline", args: []string{"-plugin-option=-check-config"}, flag: "check-config", want: false},
+		{name: "plugin before terminator", args: []string{"-plugin-bool", "--", "--check-config"}, flag: "check-config", want: false},
+		{name: "literal terminator as native option value", args: []string{"-config", "--", "--check-config"}, flag: "check-config", want: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

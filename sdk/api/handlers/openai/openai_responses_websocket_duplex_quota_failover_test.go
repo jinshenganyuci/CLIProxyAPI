@@ -298,10 +298,18 @@ func TestResponsesWebsocketCodexDuplexQuotaFailoverReplays1012(t *testing.T) {
 		})
 	}
 
-	t.Run("single_credential_exposes_terminal_429", func(t *testing.T) {
-		model := "codex-duplex-quota-single"
+	assertTerminalQuota := func(t *testing.T, withBackup, modelSpecific bool) {
+		t.Helper()
+		model := "codex-duplex-quota-" + strings.ReplaceAll(t.Name(), "/", "-")
 		quotaFrame := fmt.Sprintf(`{"type":"error","status":429,"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_in_seconds":%d}}`, resetsInSeconds)
+		var backupUpgrades atomic.Int32
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") == "Bearer "+authBackupToken {
+				backupUpgrades.Add(1)
+				t.Error("unexpected backup upstream request for bound session")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			conn, errUpgrade := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(w, r, nil)
 			if errUpgrade != nil {
 				t.Errorf("upgrade upstream: %v", errUpgrade)
@@ -324,14 +332,31 @@ func TestResponsesWebsocketCodexDuplexQuotaFailoverReplays1012(t *testing.T) {
 		}))
 		defer upstream.Close()
 
-		manager, handler, primaryID, _ := newAuthPool(t, model, upstream.URL, false)
+		manager, handler, primaryID, _ := newAuthPool(t, model, upstream.URL, withBackup)
+		const sessionID = "duplex-quota-bound-session"
+		var headers http.Header
+		if withBackup {
+			affinity := coreauth.SessionAffinityConfig{
+				Fallback: &coreauth.FillFirstSelector{},
+				TTL:      time.Hour,
+				RebindOn: coreauth.SessionAffinityRebindOnNever,
+			}
+			if modelSpecific {
+				affinity.RebindOn = coreauth.SessionAffinityRebindOnQuota
+				affinity.RebindOnModels = []string{model}
+			}
+			selector := coreauth.NewSessionAffinitySelectorWithConfig(affinity)
+			manager.SetSelector(selector)
+			t.Cleanup(selector.Stop)
+			headers = http.Header{"Session-Id": {sessionID}}
+		}
 		router := gin.New()
 		router.GET("/v1/responses", handler.ResponsesWebsocket)
 		downstream := httptest.NewServer(router)
 		defer downstream.Close()
 
 		wsURL := "ws" + strings.TrimPrefix(downstream.URL, "http") + "/v1/responses"
-		conn, _, errDial := websocket.DefaultDialer.Dial(wsURL, nil)
+		conn, _, errDial := websocket.DefaultDialer.Dial(wsURL, headers)
 		if errDial != nil {
 			t.Fatalf("dial downstream: %v", errDial)
 		}
@@ -347,12 +372,18 @@ func TestResponsesWebsocketCodexDuplexQuotaFailoverReplays1012(t *testing.T) {
 			}
 		}
 
+		if withBackup {
+			if auth, status := manager.LookupSessionAffinity("codex", model, sessionID); status != "bound" || auth == nil || auth.ID != primaryID {
+				t.Fatalf("expected session bound to primary %q, got %v (%s)", primaryID, auth, status)
+			}
+		}
+
 		if errWrite := conn.WriteMessage(websocket.TextMessage, []byte(fmt.Sprintf(`{"type":"response.create","model":%q,"previous_response_id":%q,"input":[]}`, model, turn1ResponseID))); errWrite != nil {
 			t.Fatalf("write turn 2: %v", errWrite)
 		}
 		_, errFrame, errRead := conn.ReadMessage()
 		if errRead != nil {
-			t.Fatalf("expected exposed terminal 429 error frame when no alternative exists, got error: %v", errRead)
+			t.Fatalf("expected exposed terminal 429 error frame when no alternative is permitted, got error: %v", errRead)
 		}
 		if got := ojson.GetBytesNoCopy(errFrame, "type").String(); got != wsEventTypeError {
 			t.Fatalf("error frame type = %q, want %q: %s", got, wsEventTypeError, errFrame)
@@ -372,8 +403,20 @@ func TestResponsesWebsocketCodexDuplexQuotaFailoverReplays1012(t *testing.T) {
 		}
 		modelState := primaryAuth.ModelStates[model]
 		if !primaryAuth.Unavailable && (modelState == nil || !modelState.Unavailable) {
-			t.Fatalf("single credential cooldown was not recorded: auth.Unavailable=%v modelState=%+v", primaryAuth.Unavailable, modelState)
+			t.Fatalf("primary credential cooldown was not recorded: auth.Unavailable=%v modelState=%+v", primaryAuth.Unavailable, modelState)
 		}
+		if got := backupUpgrades.Load(); got != 0 {
+			t.Fatalf("backup upstream upgrades = %d, want 0", got)
+		}
+	}
+	t.Run("single_credential_exposes_terminal_429", func(t *testing.T) {
+		assertTerminalQuota(t, false, false)
+	})
+	t.Run("never_bound_session_exposes_terminal_429", func(t *testing.T) {
+		assertTerminalQuota(t, true, false)
+	})
+	t.Run("model_never_bound_session_exposes_terminal_429", func(t *testing.T) {
+		assertTerminalQuota(t, true, true)
 	})
 
 	t.Run("non_quota_client_revocation_401_preserved", func(t *testing.T) {

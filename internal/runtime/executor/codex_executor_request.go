@@ -505,7 +505,7 @@ func (state *codexIdentityConfuseState) confuseTurnID(turnID string) string {
 		}
 	}
 	confusedTurnID := codexIdentityConfuseUUID(state.authID, "turn", turnID)
-	state.turnIDs = append(state.turnIDs, codexIdentityReplacement{original: turnID, confused: confusedTurnID})
+	state.turnIDs = append(state.turnIDs, codexIdentityReplacement{original: strings.Clone(turnID), confused: confusedTurnID})
 	return confusedTurnID
 }
 

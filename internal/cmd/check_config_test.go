@@ -301,6 +301,55 @@ func TestCheckConfigSupportsAllRoutingStrategyAliases(t *testing.T) {
 	}
 }
 
+func TestCheckConfigPreviewsSessionAffinityStartupMigration(t *testing.T) {
+	tests := []struct {
+		name    string
+		routing string
+		pending bool
+		valid   bool
+	}{
+		{"unmarked", "  session-affinity-ttl: 1h\n  session-affinity-rebind-on: never\n", true, true},
+		{"marked", "  session-affinity-defaults-version: 1\n  session-affinity-ttl: 1h\n  session-affinity-rebind-on: never\n", false, true},
+		{"invalid", "  session-affinity-ttl: invalid\n", true, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			input := []byte("port: 8317\nrouting:\n  session-affinity: false\n" + tc.routing)
+			if err := os.WriteFile(path, input, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			code := runCheckConfig(path, &stdout, &stderr)
+			var report CheckConfigReport
+			if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+				t.Fatal(err)
+			}
+			if (code == 0) != tc.valid || report.Valid != tc.valid || report.Summary == nil {
+				t.Fatalf("unexpected exit %d and report %+v (stderr %s)", code, report, stderr.String())
+			}
+			if !tc.valid && (len(report.Errors) != 1 || report.Errors[0].Code != "invalid_session_affinity_ttl") {
+				t.Fatalf("preflight lost the original TTL diagnostic: %+v", report.Errors)
+			}
+			routing := report.Summary.Routing
+			if routing.SessionAffinity || routing.SessionAffinityMigrationPending != tc.pending {
+				t.Fatalf("unexpected configured or pending affinity: %+v", routing)
+			}
+			if tc.pending {
+				want := CheckConfigSessionAffinitySettings{Enabled: true, TTL: "336h", RebindOn: "quota", DefaultsVersion: 1}
+				if after := routing.SessionAffinityAfterMigration; after == nil || *after != want {
+					t.Fatalf("unexpected migrated settings: %+v", after)
+				}
+			} else if routing.SessionAffinityAfterMigration != nil {
+				t.Fatalf("preflight would overwrite a marked config: %+v", routing.SessionAffinityAfterMigration)
+			}
+			if saved, err := os.ReadFile(path); err != nil || !bytes.Equal(saved, input) {
+				t.Fatalf("preflight modified the config: %v", err)
+			}
+		})
+	}
+}
+
 func TestCheckConfigRedactsSecretsInParseAndValidationErrors(t *testing.T) {
 	tests := []struct {
 		name         string

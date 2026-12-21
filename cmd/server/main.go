@@ -1088,10 +1088,14 @@ func argvEnablesBoolFlagWithSet(fs *flag.FlagSet, args []string, name string) bo
 				enabled = parsed
 			}
 		}
-		if !hasValue && flagSetFlagConsumesValue(fs, flagName) {
-			if i+1 < len(args) && args[i+1] != "--" {
-				i++
+		if !hasValue && i+1 < len(args) && flagSetFlagConsumesValue(fs, flagName) {
+			// A plugin flag may be boolean. Do not load plugins just to
+			// discover its type when preflight was requested. The native
+			// parser will reject unsupported plugin options in this mode.
+			if name == "check-config" && fs != nil && fs.Lookup(flagName) == nil && strings.HasPrefix(args[i+1], "-") {
+				continue
 			}
+			i++
 		}
 	}
 	return enabled

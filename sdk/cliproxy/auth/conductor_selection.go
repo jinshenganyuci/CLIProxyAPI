@@ -3242,15 +3242,29 @@ func (m *Manager) HasAlternativeTargetForModel(ctx context.Context, providers []
 	ctx = m.withCodexClientRequest(ctx, isOpenAIImageExecutionOptions(opts), true, opts.Headers)
 	excludedAuthID = strings.TrimSpace(excludedAuthID)
 	opts = ensureRequestedModelMetadata(opts, model)
+	normalized := m.normalizeProviders(providers)
+	// Opening a new connection removes transport pinning, but it cannot
+	// replace an existing session binding governed by the never policy.
+	boundAuthID := ""
+	if affinity, ok := m.Selector().(*SessionAffinitySelector); ok && affinity != nil {
+		selectionModel := authSelectionModelFromOptions(opts, model)
+		if affinity.rebindNeverForModel(selectionModel) {
+			if bound, present := affinity.peekRequestBinding(normalized, selectionModel, opts); present {
+				if bound == "" || bound == excludedAuthID {
+					return false
+				}
+				boundAuthID = bound
+			}
+		}
+	}
 	if m.HomeEnabled() {
-		return m.hasAlternativeHomeTargetForModel(ctx, model, opts, excludedAuthID)
+		return m.hasAlternativeHomeTargetForModel(ctx, model, opts, excludedAuthID, boundAuthID)
 	}
 	// Plugin eligibility may depend on caller bindings and charge for a pick.
 	// Without a side-effect-free query, do not infer it from the unrestricted pool.
 	if m.hasPluginScheduler() {
 		return false
 	}
-	normalized := m.normalizeProviders(providers)
 	providerSet := make(map[string]struct{}, len(normalized))
 	for _, provider := range normalized {
 		p := canonicalSchedulingProvider(provider)
@@ -3277,7 +3291,7 @@ func (m *Manager) HasAlternativeTargetForModel(ctx context.Context, providers []
 			continue
 		}
 		candidateID := strings.TrimSpace(candidate.ID)
-		if candidateID == "" || candidateID == excludedAuthID {
+		if candidateID == "" || candidateID == excludedAuthID || (boundAuthID != "" && candidateID != boundAuthID) {
 			continue
 		}
 		if !eligibility.allows(candidate, model) {

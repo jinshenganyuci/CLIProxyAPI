@@ -17,6 +17,25 @@ func needsSessionAffinityMigration(cfg *Config, optional bool) bool {
 	return cfg.Routing.SessionAffinityDefaultsVersion < sessionAffinityDefaultsVersion && !cfg.Home.Enabled && (!optional || cfg.Port != 0)
 }
 
+// PreviewSessionAffinityMigration returns the routing settings after a normal
+// server startup migrates an unmarked local configuration. It does not write
+// the configuration or change its in-memory settings.
+func (cfg *Config) PreviewSessionAffinityMigration() (RoutingConfig, bool) {
+	if !needsSessionAffinityMigration(cfg, false) {
+		return cfg.Routing, false
+	}
+	routing := cfg.Routing
+	routing.applySessionAffinityDefaults()
+	return routing, true
+}
+
+func (routing *RoutingConfig) applySessionAffinityDefaults() {
+	routing.SessionAffinity = true
+	routing.SessionAffinityTTL = defaultSessionAffinityTTL
+	routing.SessionAffinityRebindOn = defaultSessionAffinityRebindOn
+	routing.SessionAffinityDefaultsVersion = sessionAffinityDefaultsVersion
+}
+
 // Change only the first document, detaching aliases before mutating their
 // targets. Validate all four settings before allowing a single atomic write.
 func migrateSessionAffinity(data []byte, parsed *startupConfig) ([]byte, *startupConfig, error) {
@@ -61,8 +80,5 @@ func (cfg *Config) RetainReadOnlyAffinity(previous *Config) {
 		return
 	}
 	cfg.SessionAffinityInMemory = true
-	cfg.Routing.SessionAffinity = true
-	cfg.Routing.SessionAffinityTTL = defaultSessionAffinityTTL
-	cfg.Routing.SessionAffinityRebindOn = defaultSessionAffinityRebindOn
-	cfg.Routing.SessionAffinityDefaultsVersion = sessionAffinityDefaultsVersion
+	cfg.Routing.applySessionAffinityDefaults()
 }

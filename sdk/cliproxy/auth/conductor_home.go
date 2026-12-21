@@ -1068,7 +1068,7 @@ func (m *Manager) homeRuntimeAuthByID(sessionID string, authID string) (*Auth, P
 	return auth.Clone(), executor, logicalProvider, true
 }
 
-func (m *Manager) hasAlternativeHomeTargetForModel(ctx context.Context, model string, opts cliproxyexecutor.Options, excludedAuthID string) bool {
+func (m *Manager) hasAlternativeHomeTargetForModel(ctx context.Context, model string, opts cliproxyexecutor.Options, excludedAuthID, boundAuthID string) bool {
 	if m == nil || !m.HomeEnabled() {
 		return false
 	}
@@ -1078,6 +1078,10 @@ func (m *Manager) hasAlternativeHomeTargetForModel(ctx context.Context, model st
 	probeOpts := opts
 	probeOpts.Metadata = cloneRequestMetadata(opts.Metadata)
 	delete(probeOpts.Metadata, cliproxyexecutor.PinnedAuthMetadataKey)
+	if boundAuthID != "" {
+		probeOpts.EnsureMetadata()
+		probeOpts.Metadata[cliproxyexecutor.PinnedAuthMetadataKey] = boundAuthID
+	}
 	delete(probeOpts.Metadata, cliproxyexecutor.ExecutionSessionMetadataKey)
 	delete(probeOpts.Metadata, cliproxyexecutor.SelectedAuthCallbackMetadataKey)
 	delete(probeOpts.Metadata, cliproxyexecutor.FinalizedResponseFormatCallbackMetadataKey)
@@ -1098,7 +1102,7 @@ func (m *Manager) hasAlternativeHomeTargetForModel(ctx context.Context, model st
 		return false
 	}
 	candidateID := strings.TrimSpace(selectionAuth.ID)
-	return candidateID != "" && candidateID != excludedAuthID
+	return candidateID != "" && candidateID != excludedAuthID && (boundAuthID == "" || candidateID == boundAuthID)
 }
 
 func (m *Manager) pickNextViaHome(ctx context.Context, model string, opts cliproxyexecutor.Options, tried map[string]struct{}) (*Auth, ProviderExecutor, string, error) {
