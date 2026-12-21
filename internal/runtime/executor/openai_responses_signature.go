@@ -277,14 +277,26 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItem
 	if doc == nil || doc.Len() == 0 {
 		return nil, false
 	}
-	commentaryRestored := signature.RestoreResponsesCodexCommentaryMarkersDoc(doc) > 0
-	// Restoration can replace input items or remove an empty commentary carrier.
-	if items == nil || commentaryRestored {
+	if items == nil {
 		inputResult := doc.Get("input")
-		if !inputResult.Exists() || !inputResult.IsArray() {
-			return nil, commentaryRestored
+		if !inputResult.IsArray() {
+			return nil, false
 		}
 		items = inputResult.Array()
+	}
+	// Reading input from the document can materialize the entire array after a
+	// nested edit. Use the parsed items to detect a carrier before restoring it.
+	commentaryRestored := false
+	for _, item := range items {
+		if item.Get("type").String() != "reasoning" || !signature.IsCodexCommentarySignatureMarker(item.Get("encrypted_content").String()) {
+			continue
+		}
+		commentaryRestored = signature.RestoreResponsesCodexCommentaryMarkersDoc(doc) > 0
+		if commentaryRestored {
+			// An empty carrier is removed, shifting subsequent input indices.
+			items = doc.Get("input").Array()
+		}
+		break
 	}
 	provider = strings.TrimSpace(provider)
 	if provider == "" {
