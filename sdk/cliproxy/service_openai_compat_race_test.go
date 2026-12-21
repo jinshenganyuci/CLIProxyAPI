@@ -49,22 +49,20 @@ func TestPutOpenAICompatConcurrentWithAuthFieldsPatch_Issue6559(t *testing.T) {
 		reg.UnregisterClient(authID)
 	})
 
-	cfg := &config.Config{
-		AuthDir: authDir,
-		RemoteManagement: config.RemoteManagement{
-			SecretKey:   string(hashedSecret),
-			AllowRemote: true,
-		},
-		OpenAICompatibility: []config.OpenAICompatibility{
-			{
-				Name:    "compat-initial",
-				BaseURL: "https://compat.example.com/v1",
-				APIKeyEntries: []config.OpenAICompatibilityAPIKey{
-					{APIKey: "sk-initial"},
-				},
-				Models: []config.OpenAICompatibilityModel{
-					{Name: "model-initial", Alias: "alias-initial"},
-				},
+	// Persist the server ID before the concurrent requests, as at CLI startup.
+	cfg, errLoad := config.LoadConfig(configPath)
+	if errLoad != nil {
+		t.Fatal(errLoad)
+	}
+	cfg.OpenAICompatibility = []config.OpenAICompatibility{
+		{
+			Name:    "compat-initial",
+			BaseURL: "https://compat.example.com/v1",
+			APIKeyEntries: []config.OpenAICompatibilityAPIKey{
+				{APIKey: "sk-initial"},
+			},
+			Models: []config.OpenAICompatibilityModel{
+				{Name: "model-initial", Alias: "alias-initial"},
 			},
 		},
 	}
@@ -183,6 +181,13 @@ func TestPutOpenAICompatConcurrentWithAuthFieldsPatch_Issue6559(t *testing.T) {
 	}
 
 	finalCompatAlias := fmt.Sprintf("alias-%d", iterations-1)
+	persisted, errRead := config.LoadConfig(configPath)
+	if errRead != nil {
+		t.Fatal(errRead)
+	}
+	if len(persisted.OpenAICompatibility) != 1 || len(persisted.OpenAICompatibility[0].Models) != 1 || persisted.OpenAICompatibility[0].Models[0].Alias != finalCompatAlias {
+		t.Fatalf("expected persisted openai-compatibility model %q", finalCompatAlias)
+	}
 	foundCompatModel := false
 	for _, a := range service.coreManager.List() {
 		if a != nil && reg.ClientSupportsModel(a.ID, finalCompatAlias) {
