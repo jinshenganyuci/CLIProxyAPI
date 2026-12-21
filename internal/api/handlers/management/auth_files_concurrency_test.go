@@ -293,7 +293,9 @@ func TestAuthFileConcurrencyConfigPatchPersistsAndReloads(t *testing.T) {
 	before := h.cfg
 	h.configFilePath = filepath.Join(dir, "missing", "config.yaml")
 	recorder := concurrencyManagementRequest(h, http.MethodPatch, "/auth-files/fields", fmt.Sprintf(`{"name":%q,"concurrency_limit":4}`, auths[0].ID))
-	if recorder.Code != http.StatusInternalServerError || h.cfg != before || h.cfg.CodexKey[0].ConcurrencyLimit != nil {
+	// A missing file after a successful save is a revision conflict. Never
+	// recreate the file or publish the rejected change to the running server.
+	if recorder.Code != http.StatusConflict || h.cfg != before || h.cfg.CodexKey[0].ConcurrencyLimit != nil || reloaded.CodexKey[0].ConcurrencyLimit != nil {
 		t.Fatalf("failed save mutated live config: status=%d", recorder.Code)
 	}
 }

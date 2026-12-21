@@ -43,7 +43,15 @@ func TestCodexCloakingPriorityConcurrencyRoundTripUpgrade(t *testing.T) {
 			cfg.Codex.DisableCodexCloaking = true
 			oldCfg := cfg.CloneForRuntime()
 			beforeAuth := synthesizeCodexUpgrade(t, cfg)
-			h := &Handler{cfg: cfg, configFilePath: writeTestConfigFile(t)}
+			// Generate the deployment ID at startup so a subsequent disk verification
+			// does not itself become an intervening writer.
+			path := writeTestConfigFile(t)
+			started, err := config.LoadConfig(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.ServerID, cfg.SourceHash = started.ServerID, started.SourceHash
+			h := &Handler{cfg: cfg, configFilePath: path}
 			response := patchCodexUpgrade(h, fmt.Sprintf(`{"priority":-7,"concurrency-limit":5,"disable-codex-cloaking":%s}`, raw))
 			if response.Code != http.StatusOK {
 				t.Fatalf("patch=%d/%s", response.Code, response.Body.String())

@@ -143,6 +143,12 @@ func TestPatchClaudeKeyCloak(t *testing.T) {
 		},
 	}
 	*cfg.ClaudeKey[0].Cloak.CacheUserID = true
+	// Run startup identity persistence before measuring sequential management saves.
+	started, err := config.LoadConfig(configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ServerID, cfg.SourceHash = started.ServerID, started.SourceHash
 	h := &Handler{cfg: cfg, configFilePath: configFile}
 
 	// 1. Partial patch: only update strict-mode to false. mode: always and cache-user-id: true must be preserved.
