@@ -5,6 +5,7 @@ package management
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -39,6 +40,7 @@ const attemptMaxIdleTime = 2 * time.Hour
 // Handler aggregates config reference, persistence path and helpers.
 type Handler struct {
 	cfg                     *config.Config
+	committedConfig         *config.Config // rollback snapshot for guarded saves
 	configFilePath          string
 	mu                      sync.Mutex
 	authStatusMu            sync.Mutex
@@ -88,6 +90,7 @@ func NewHandler(cfg *config.Config, configFilePath string, manager *coreauth.Man
 		allowRemoteOverride: envSecret != "",
 		envSecret:           envSecret,
 	}
+	h.rememberCommittedConfigLocked()
 	h.startAttemptCleanup()
 	return h
 }
@@ -146,6 +149,7 @@ func (h *Handler) SetConfig(cfg *config.Config) {
 		prevSecretHash = h.cfg.RemoteManagement.SecretKey
 	}
 	h.cfg = cloned
+	h.rememberCommittedConfigLocked()
 	nextSecretHash := ""
 	if cloned != nil {
 		nextSecretHash = cloned.RemoteManagement.SecretKey
@@ -248,12 +252,22 @@ func (h *Handler) SetConfigReloadHook(hook func(context.Context, *config.Config)
 	h.mu.Unlock()
 }
 
+// rememberCommittedConfigLocked records the runtime config before in-place mutations.
+// Callers must hold h.mu once the handler has been published.
+func (h *Handler) rememberCommittedConfigLocked() {
+	h.committedConfig = nil
+	if h.cfg != nil && h.cfg.SourceHash != "" {
+		h.committedConfig = h.cfg.CloneForRuntime()
+	}
+}
+
 // reloadSnapshotConfigLocked clones the runtime config and assigns a reload generation.
 // Callers must hold h.mu.
 func (h *Handler) reloadSnapshotConfigLocked() configReloadSnapshot {
 	if h == nil || h.cfg == nil {
 		return configReloadSnapshot{}
 	}
+	h.rememberCommittedConfigLocked()
 	h.reloadGeneration++
 	return configReloadSnapshot{
 		cfg:        h.cfg.CloneForRuntime(),
@@ -261,11 +275,29 @@ func (h *Handler) reloadSnapshotConfigLocked() configReloadSnapshot {
 	}
 }
 
+// saveConfigLocked persists the current mutations. On a conflict, restore the
+// last published config and leave the independent file edit for the watcher.
+// Callers must hold h.mu.
+func (h *Handler) saveConfigLocked(migrateV8 bool) error {
+	err := config.SaveConfigPreserveCommentsIfCurrent(h.configFilePath, h.cfg, migrateV8)
+	if errors.Is(err, config.ErrConfigFileChanged) && h.committedConfig != nil {
+		h.cfg = h.committedConfig.CloneForRuntime()
+	}
+	return err
+}
+
+func configSaveErrorStatus(err error) int {
+	if errors.Is(err, config.ErrConfigFileChanged) {
+		return http.StatusConflict
+	}
+	return http.StatusInternalServerError
+}
+
 // saveConfigAndSnapshotLocked saves h.cfg and returns a full runtime config snapshot.
 // Callers must hold h.mu.
 func (h *Handler) saveConfigAndSnapshotLocked(c *gin.Context) (configReloadSnapshot, bool) {
-	if errSave := config.SaveConfigPreserveComments(h.configFilePath, h.cfg, c.GetBool(ConfigV8ContextKey)); errSave != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("failed to save config: %v", errSave)})
+	if errSave := h.saveConfigLocked(c.GetBool(ConfigV8ContextKey)); errSave != nil {
+		c.JSON(configSaveErrorStatus(errSave), gin.H{"error": fmt.Sprintf("failed to save config: %v", errSave)})
 		return configReloadSnapshot{}, false
 	}
 	return h.reloadSnapshotConfigLocked(), true
@@ -516,12 +548,10 @@ func (h *Handler) persistLocked(c *gin.Context) bool {
 		c.JSON(http.StatusBadRequest, gin.H{"error": errValidate.Error()})
 		return false
 	}
-	// Preserve comments when writing
-	if err := config.SaveConfigPreserveComments(h.configFilePath, h.cfg, c.GetBool(ConfigV8ContextKey)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("failed to save config: %v", err)})
+	snapshot, saved := h.saveConfigAndSnapshotLocked(c)
+	if !saved {
 		return false
 	}
-	snapshot := h.reloadSnapshotConfigLocked()
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	var reqCtx context.Context
 	if c != nil && c.Request != nil {

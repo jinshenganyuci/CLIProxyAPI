@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"strconv"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -19,19 +21,7 @@ func needsSessionAffinityMigration(cfg *Config, optional bool) bool {
 // targets. Validate all four settings before allowing a single atomic write.
 func migrateSessionAffinity(data []byte, parsed *startupConfig) ([]byte, *startupConfig, error) {
 	doc := deepCopyNode(parsed.docs[0])
-	root := doc.Content[0]
-	set := func(key, value, tag string) {
-		path := []string{"routing", key}
-		setConfigScalar(root, path, value)
-		if tag != "!!str" {
-			scalar := effectiveConfigValue(root, path...)
-			scalar.Tag, scalar.Style = tag, 0
-		}
-	}
-	set("session-affinity", "true", "!!bool")
-	set("session-affinity-ttl", defaultSessionAffinityTTL, "!!str")
-	set("session-affinity-rebind-on", defaultSessionAffinityRebindOn, "!!str")
-	set("session-affinity-defaults-version", strconv.Itoa(sessionAffinityDefaultsVersion), "!!int")
+	ProjectSessionAffinityDefaults(doc.Content[0])
 	updated, err := encodeConfigDocument(doc, data, parsed.docs)
 	if err != nil {
 		return nil, nil, err
@@ -45,4 +35,34 @@ func migrateSessionAffinity(data []byte, parsed *startupConfig) ([]byte, *startu
 		return nil, nil, errors.New("could not verify session affinity migration")
 	}
 	return updated, checked, nil
+}
+
+// ProjectSessionAffinityDefaults overlays the effective server defaults on a
+// private configuration view. It never modifies the file or the raw download.
+func ProjectSessionAffinityDefaults(root *yaml.Node) {
+	set := func(key, value, tag string) {
+		path := []string{"routing", key}
+		setConfigScalar(root, path, value)
+		if tag != "!!str" {
+			scalar := effectiveConfigValue(root, path...)
+			scalar.Tag, scalar.Style = tag, 0
+		}
+	}
+	set("session-affinity", "true", "!!bool")
+	set("session-affinity-ttl", defaultSessionAffinityTTL, "!!str")
+	set("session-affinity-rebind-on", defaultSessionAffinityRebindOn, "!!str")
+	set("session-affinity-defaults-version", strconv.Itoa(sessionAffinityDefaultsVersion), "!!int")
+}
+
+// RetainReadOnlyAffinity keeps a read-only server's effective routing settings
+// during unrelated file reloads until the operator supplies a marked config.
+func (cfg *Config) RetainReadOnlyAffinity(previous *Config) {
+	if cfg == nil || previous == nil || !previous.SessionAffinityInMemory || !needsSessionAffinityMigration(cfg, false) {
+		return
+	}
+	cfg.SessionAffinityInMemory = true
+	cfg.Routing.SessionAffinity = true
+	cfg.Routing.SessionAffinityTTL = defaultSessionAffinityTTL
+	cfg.Routing.SessionAffinityRebindOn = defaultSessionAffinityRebindOn
+	cfg.Routing.SessionAffinityDefaultsVersion = sessionAffinityDefaultsVersion
 }

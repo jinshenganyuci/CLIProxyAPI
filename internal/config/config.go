@@ -55,6 +55,10 @@ type Config struct {
 	// rewrites, or empty when the config was not loaded from a file.
 	SourceHash string `yaml:"-" json:"-"`
 
+	// SessionAffinityInMemory marks an upgrade that a read-only mount could
+	// not persist. Never treat this flag as user-supplied configuration.
+	SessionAffinityInMemory bool `yaml:"-" json:"-"`
+
 	// CredentialConcurrency contains Home-authoritative credential lifecycle settings.
 	CredentialConcurrency CredentialConcurrencyConfig `yaml:"credential-concurrency" json:"credential-concurrency"`
 

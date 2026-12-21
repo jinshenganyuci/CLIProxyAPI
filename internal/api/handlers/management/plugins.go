@@ -550,11 +550,11 @@ func (h *Handler) DeletePlugin(c *gin.Context) {
 	}
 
 	h.mu.Lock()
-	delete(h.cfg.Plugins.Configs, id)
 	if configured {
-		if errSave := config.SaveConfigPreserveComments(h.configFilePath, h.cfg, c.GetBool(ConfigV8ContextKey)); errSave != nil {
+		delete(h.cfg.Plugins.Configs, id)
+		if errSave := h.saveConfigLocked(c.GetBool(ConfigV8ContextKey)); errSave != nil {
 			h.mu.Unlock()
-			c.JSON(http.StatusInternalServerError, gin.H{
+			c.JSON(configSaveErrorStatus(errSave), gin.H{
 				"error":        "config_save_failed",
 				"message":      fmt.Sprintf("plugin deleted but saving config failed: %s", errSave.Error()),
 				"file_deleted": fileDeleted,

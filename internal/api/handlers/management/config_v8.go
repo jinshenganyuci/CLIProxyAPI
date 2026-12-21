@@ -71,6 +71,10 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 		parts = strings.Split(path, "/")
 	}
 	if c.Request.Method == http.MethodGet {
+		if h.cfg != nil && h.cfg.SessionAffinityInMemory && h.cfg.SourceHash == diskHash {
+			config.ProjectSessionAffinityDefaults(root)
+			c.Header("X-CPA-Session-Affinity", "read-only-defaults")
+		}
 		id, errID := config.ProjectConfigServerID(root, managementRequestIdentity(c).id)
 		if errID != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid_config", "message": errID.Error()})

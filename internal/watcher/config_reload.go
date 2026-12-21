@@ -126,6 +126,7 @@ func (w *Watcher) reloadConfigSnapshot() (string, bool) {
 	w.clientsMutex.Lock()
 	var oldConfig *config.Config
 	_ = yaml.Unmarshal(w.oldConfigYaml, &oldConfig)
+	newConfig.RetainReadOnlyAffinity(w.config)
 	prevAuthDir := w.authDir
 	w.oldConfigYaml, _ = yaml.Marshal(newConfig)
 	w.config = newConfig

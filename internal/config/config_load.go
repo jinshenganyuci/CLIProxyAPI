@@ -85,6 +85,7 @@ func loadConfigFile(configFile string, optional, forUpload, server bool, source 
 			}
 			cfg = parsed.cfg
 			if file.writeError != nil && isConfigReadOnly(file.writeError) {
+				cfg.SessionAffinityInMemory = true
 				log.Warn("read-only configuration: session affinity defaults applied in memory only; persist routing.session-affinity-defaults-version: 1 with your settings to retain later edits")
 			}
 		}

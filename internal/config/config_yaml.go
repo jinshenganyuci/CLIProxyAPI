@@ -2,7 +2,9 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -14,21 +16,47 @@ import (
 // Existing v8 documents are saved in the latest layout. Successful migration
 // also synchronizes cfg's OAuth scope for runtime snapshots.
 func SaveConfigPreserveComments(configFile string, cfg *Config, migrateV8 ...bool) error {
+	return saveConfigPreserveComments(configFile, cfg, false, migrateV8...)
+}
+
+// SaveConfigPreserveCommentsIfCurrent saves a config derived from the file's
+// current contents. A populated SourceHash must match the file under the write
+// lock. After a successful save, SourceHash identifies the persisted bytes.
+func SaveConfigPreserveCommentsIfCurrent(configFile string, cfg *Config, migrateV8 ...bool) error {
+	return saveConfigPreserveComments(configFile, cfg, true, migrateV8...)
+}
+
+func saveConfigPreserveComments(configFile string, cfg *Config, guardSource bool, migrateV8 ...bool) error {
+	var writeSnapshot *ConfigFileSnapshot
 	var migrated *Config
 	var commented []ArchivedV8Section
+	var expectedHash string
+	if guardSource && cfg != nil {
+		expectedHash = cfg.SourceHash
+	}
 	err := withConfigFile(configFile, configWrite, func(file *lockedConfigFile) error {
+		if expectedHash != "" && file.snapshot.SourceHash() != expectedHash {
+			return ErrConfigFileChanged
+		}
 		data, cfgAfter, sections, errRender := renderConfigSave(file.snapshot.data, cfg, len(migrateV8) > 0 && migrateV8[0])
 		if errRender != nil {
 			return errRender
 		}
-		if _, errWrite := file.replace(data); errWrite != nil {
+		committed, errWrite := file.replace(data)
+		if errWrite != nil {
 			return errWrite
 		}
-		migrated, commented = cfgAfter, sections
+		writeSnapshot, migrated, commented = committed, cfgAfter, sections
 		return nil
 	})
 	if err != nil {
+		if expectedHash != "" && (errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrConfigFileDirectory)) {
+			return fmt.Errorf("%w: %w", ErrConfigFileChanged, err)
+		}
 		return err
+	}
+	if guardSource && cfg != nil {
+		cfg.SourceHash = writeSnapshot.SourceHash()
 	}
 	WarnUnrecognizedV8Sections(commented)
 	if migrated != nil {

@@ -695,7 +695,8 @@ func (h *Handler) disableCodexCredentialIdentityAfterMigrationFailure(ctx contex
 		h.mu.Unlock()
 		return
 	}
-	if errSave := config.SaveConfigPreserveComments(h.configFilePath, h.cfg); errSave != nil {
+	// Keep the local fail-safe disable even if the file cannot be updated.
+	if errSave := config.SaveConfigPreserveCommentsIfCurrent(h.configFilePath, h.cfg); errSave != nil {
 		h.mu.Unlock()
 		return
 	}

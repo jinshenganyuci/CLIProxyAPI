@@ -79,3 +79,49 @@ func TestConfigV8PreservesSessionAffinityDefaultsVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestReadOnlyAffinityProjectionAndRawDownload(t *testing.T) {
+	const input = "port: 8317\nrouting: {session-affinity: false, session-affinity-ttl: 1h, session-affinity-rebind-on: any}\n"
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.ParseConfigBytes([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.SourceHash = config.ComputeSourceHash([]byte(input))
+	cfg.RetainReadOnlyAffinity(&config.Config{SessionAffinityInMemory: true})
+	h := &Handler{cfg: cfg.CloneForRuntime(), configFilePath: path}
+	router := gin.New()
+	router.GET("/config.yaml", h.ConfigV8)
+	router.GET("/config", h.ConfigV8)
+	for _, endpoint := range []string{"/config.yaml", "/config", "/config.yaml?raw=true"} {
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, endpoint, nil))
+		if resp.Code != 200 {
+			t.Fatalf("GET %s: %d %s", endpoint, resp.Code, resp.Body.String())
+		}
+		if strings.HasSuffix(endpoint, "raw=true") {
+			if resp.Body.String() != input {
+				t.Fatal("raw download changed disk contents")
+			}
+			continue
+		}
+		var result struct{ Routing config.RoutingConfig }
+		if err := yaml.Unmarshal(resp.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if !result.Routing.SessionAffinity || result.Routing.SessionAffinityTTL != "336h" || result.Routing.SessionAffinityRebindOn != "quota" || result.Routing.SessionAffinityDefaultsVersion != 1 {
+			t.Fatalf("incorrect runtime view: %+v", result.Routing)
+		}
+	}
+	next, err := config.ParseConfigBytes([]byte("routing: {session-affinity-defaults-version: 1, session-affinity: false, session-affinity-ttl: 2h, session-affinity-rebind-on: never}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.RetainReadOnlyAffinity(cfg)
+	if next.SessionAffinityInMemory || next.Routing.SessionAffinity || next.Routing.SessionAffinityTTL != "2h" || next.Routing.SessionAffinityRebindOn != "never" {
+		t.Fatal("explicit marked configuration ignored on reload")
+	}
+}

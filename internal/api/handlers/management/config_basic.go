@@ -106,6 +106,10 @@ func (h *Handler) GetLatestVersion(c *gin.Context) {
 }
 
 func WriteConfig(path string, data []byte) error {
+	return writeConfig(path, data, false)
+}
+
+func writeConfig(path string, data []byte, preserveAffinityVersion bool) error {
 	doc, err := config.DecodeFirstConfigDocument(data)
 	if err != nil {
 		return err
@@ -126,6 +130,12 @@ func WriteConfig(path string, data []byte) error {
 	case errors.Is(err, os.ErrNotExist):
 		err = config.CreateConfigFile(path, data)
 	case err == nil:
+		if preserveAffinityVersion {
+			data, err = config.PreserveSessionAffinityDefaultsVersion(onDisk.Bytes(), data)
+			if err != nil {
+				return err
+			}
+		}
 		_, err = config.WriteConfigFileCAS(path, onDisk, data)
 	}
 	if err != nil {
@@ -175,7 +185,7 @@ func (h *Handler) PutConfigYAML(c *gin.Context) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if WriteConfig(h.configFilePath, body) != nil {
+	if writeConfig(h.configFilePath, body, true) != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "write_failed", "message": "failed to write config"})
 		return
 	}
@@ -186,6 +196,7 @@ func (h *Handler) PutConfigYAML(c *gin.Context) {
 		return
 	}
 	h.cfg = newCfg
+	h.rememberCommittedConfigLocked()
 	c.JSON(http.StatusOK, gin.H{"ok": true, "changed": []string{"config"}})
 }
 
