@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"runtime"
@@ -884,4 +885,19 @@ func TestDeriveIDMatchesLegacyMarshalHashAcrossFormatsAndEdgeCases_Issue9231(t *
 			t.Fatalf("unpaired surrogate payloads collided or returned empty: idA=%q idB=%q", idA, idB)
 		}
 	})
+}
+
+func TestDeriveIDPreservesRequestAcrossScratchReuse(t *testing.T) {
+	payload := buildSyntheticMultimodalResponsesPayload(3, 16384, false)
+	original := bytes.Clone(payload)
+	caller := strings.Repeat("caller-", 1500)
+	want := expectedResponsesImagesFirstID(3, 16384, caller)
+	for i := 0; i < 3; i++ {
+		if got := DeriveID(sdktranslator.FormatOpenAIResponse, payload, caller); got != want {
+			t.Fatalf("unexpected derived ID on call %d", i)
+		}
+		if !bytes.Equal(payload, original) {
+			t.Fatalf("request changed on call %d", i)
+		}
+	}
 }
