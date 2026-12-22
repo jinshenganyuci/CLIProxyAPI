@@ -6,9 +6,8 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
-	"maps"
 	"os"
-	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -164,7 +163,7 @@ func writeRequestInfoWithBodyWriter(
 	if _, errWrite := io.WriteString(w, "=== HEADERS ===\n"); errWrite != nil {
 		return errWrite
 	}
-	for _, key := range slices.Sorted(maps.Keys(headers)) {
+	for _, key := range sortedHeaderKeys(headers) {
 		for _, value := range headers[key] {
 			masked := util.MaskSensitiveHeaderValue(key, value)
 			if _, errWrite := io.WriteString(w, fmt.Sprintf("%s: %s\n", key, masked)); errWrite != nil {
@@ -618,7 +617,7 @@ func writeResponseSection(w io.Writer, statusCode int, statusWritten bool, respo
 				return errWrite
 			}
 		}
-		for _, key := range slices.Sorted(maps.Keys(responseHeaders)) {
+		for _, key := range sortedHeaderKeys(responseHeaders) {
 			for _, value := range responseHeaders[key] {
 				if _, errWrite := io.WriteString(w, fmt.Sprintf("%s: %s\n", key, value)); errWrite != nil {
 					return errWrite
@@ -758,7 +757,7 @@ func (l *FileRequestLogger) formatLogContent(url, method string, headers map[str
 	if len(responseHeaders) == 0 {
 		content.WriteString("<none>\n")
 	}
-	for _, key := range slices.Sorted(maps.Keys(responseHeaders)) {
+	for _, key := range sortedHeaderKeys(responseHeaders) {
 		for _, value := range responseHeaders[key] {
 			content.WriteString(fmt.Sprintf("%s: %s\n", key, value))
 		}
@@ -929,7 +928,7 @@ func (l *FileRequestLogger) formatRequestInfo(url, method string, headers map[st
 	content.WriteString("\n")
 
 	content.WriteString("=== HEADERS ===\n")
-	for _, key := range slices.Sorted(maps.Keys(headers)) {
+	for _, key := range sortedHeaderKeys(headers) {
 		for _, value := range headers[key] {
 			masked := util.MaskSensitiveHeaderValue(key, value)
 			content.WriteString(fmt.Sprintf("%s: %s\n", key, masked))
@@ -946,4 +945,16 @@ func (l *FileRequestLogger) formatRequestInfo(url, method string, headers map[st
 	content.WriteString("\n\n")
 
 	return content.String()
+}
+
+func sortedHeaderKeys(headers map[string][]string) []string {
+	if len(headers) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(headers))
+	for key := range headers {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
