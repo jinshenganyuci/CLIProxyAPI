@@ -3,9 +3,15 @@
 The image serves `static/management.html` at `/management.html`. It is built from:
 
 - repository: `router-for-me/Cli-Proxy-API-Management-Center`
-- tag: `v1.29.8`
-- commit: `dab02725b6e834b3a4a7235e40255c24fffc3550`
-- patch: `management-center-v1.29.8-credential-identity.patch`
+- tag: `v1.29.9`
+- commit: `98adea3111c90721ad458d7c9b547376e2829b9e`
+- patch: `management-center-v1.29.9-credential-identity.patch`
+
+Management Center v1.29.9 updates APIKEY.FUN quick setup. Global acceleration
+uses `https://ai.api.tm` by default. The mainland option uses `https://slb.api.tm`.
+OpenAI-compatible and Codex configurations append `/v1`. Claude uses the base
+URL. Existing URLs are left unchanged. Entries using the old hosts remain in
+their protocol-specific lists and no longer match the quick setup presets.
 
 Management Center v1.29.8 shows Google AI Ultra's shared monthly quota, adds
 ModelGo as the first quick-fill provider, and keeps quota controls visible on
@@ -416,9 +422,9 @@ below from the CLIProxyAPI checkout.
 
 ```sh
 git clone https://github.com/router-for-me/Cli-Proxy-API-Management-Center.git management-center
-git -C management-center checkout --detach dab02725b6e834b3a4a7235e40255c24fffc3550
-git -C management-center apply ../webui/management-center-v1.29.8-credential-identity.patch
-docker run --rm --platform linux/amd64 -e VERSION=v1.29.8 \
+git -C management-center checkout --detach 98adea3111c90721ad458d7c9b547376e2829b9e
+git -C management-center apply ../webui/management-center-v1.29.9-credential-identity.patch
+docker run --rm --platform linux/amd64 -e VERSION=v1.29.9 \
   -v "$PWD/management-center:/app" -w /app oven/bun:1.4.3 \
   sh -c 'bun install --frozen-lockfile && bun run verify'
 install -m 0644 management-center/dist/index.html static/management.html
@@ -428,7 +434,7 @@ sha256sum static/management.html
 The expected SHA-256 for this source snapshot is shown below.
 
 ```text
-99469fe6364e5a1384fb04585be6d84b50f71e6c78c861bd454ce5ff53b52c3c
+635d95ed95e68222eb6839506f83a11efc81f2dda5e916212cc298e82239d3f6
 ```
 
 The Docker image sets `MANAGEMENT_STATIC_IMMUTABLE=true` so the upstream panel
